@@ -163,7 +163,7 @@ export function ItemCard({
         className="group relative"
       >
         {actions}
-        {item.type === "image" && item.image_url ? (
+        {(item.type === "image" || item.type === "canvas") && item.image_url ? (
           <button
             type="button"
             onClick={() => setPreview(true)}

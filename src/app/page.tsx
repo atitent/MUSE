@@ -185,6 +185,14 @@ export default async function LandingPage() {
             <Link href="/terms" className="transition-colors hover:text-foreground">
               Terms
             </Link>
+            <Link
+              href="https://github.com/atitent"
+              target="_blank"
+              rel="noreferrer"
+              className="transition-colors hover:text-foreground"
+            >
+              GitHub
+            </Link>
           </div>
         </div>
       </footer>

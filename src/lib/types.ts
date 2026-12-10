@@ -1,4 +1,4 @@
-export type ItemType = "image" | "link" | "note" | "palette" | "video";
+export type ItemType = "image" | "link" | "note" | "palette" | "video" | "canvas";
 
 export type Profile = {
   id: string;

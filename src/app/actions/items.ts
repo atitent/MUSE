@@ -40,6 +40,9 @@ function validateFields(input: ItemInput): string | null {
       if (!input.external_url || !isValidUrl(input.external_url))
         return "Enter a valid video URL.";
       break;
+    case "canvas":
+      if (!input.image_url) return "Draw something first.";
+      break;
     default:
       return "Unknown item type.";
   }
@@ -76,11 +79,11 @@ export async function createItem(input: ItemInput) {
   });
   if (error) return { error: "Could not save item." };
 
-  // No cover set yet? First image or uploaded video becomes the board cover.
-  if (input.type === "image" || input.type === "video") {
+  // No cover set yet? First image/canvas/video becomes the board cover.
+  if (input.type === "image" || input.type === "canvas" || input.type === "video") {
     const yt = input.external_url ? youtubeId(input.external_url) : null;
     const autoCover =
-      input.type === "image"
+      input.type === "image" || input.type === "canvas"
         ? input.image_url ?? null
         : yt
           ? `https://i.ytimg.com/vi/${yt}/hqdefault.jpg`

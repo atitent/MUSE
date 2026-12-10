@@ -18,9 +18,10 @@ shadcn/ui, Framer Motion and Supabase (Auth + PostgreSQL + Storage + RLS).
   recently added inspiration.
 - Full Board CRUD: title, description, category, cover image, public/private,
   unique URL slugs, delete confirmation.
-- Item CRUD for 5 content types (image upload to Supabase Storage, link, note,
+- Item CRUD for 6 content types (image upload to Supabase Storage, link, note,
   color palette with copy-hex, video links *and* uploaded video files
-  — MP4/WebM/OGG up to 50 MB, played inline on the board).
+  — MP4/WebM/OGG up to 50 MB, played inline on the board — plus a freehand
+  drawing canvas that saves your strokes as an image card).
 - Sign in with Google (enable the provider under Supabase Auth → Third-party;
   the button hides automatically while the provider is off).
 - Search people in Explore and browse their public profiles at `/u/username`.

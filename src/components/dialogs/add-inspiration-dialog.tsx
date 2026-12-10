@@ -10,6 +10,7 @@ import {
   ImagePlus,
   LoaderCircle,
   Palette,
+  PenTool,
   Plus,
   StickyNote,
   Trash2,
@@ -20,6 +21,7 @@ import { createItem, updateItem } from "@/app/actions/items";
 import { loadImageDims, uploadImage, uploadVideo } from "@/lib/upload";
 import { isHexColor, youtubeId } from "@/lib/utils";
 import type { Item, ItemType } from "@/lib/types";
+import { CanvasPad, type CanvasPadHandle } from "@/components/canvas-pad";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -40,6 +42,7 @@ const TYPE_META: { type: ItemType; label: string; icon: ReactNode }[] = [
   { type: "note", label: "Note", icon: <StickyNote /> },
   { type: "palette", label: "Palette", icon: <Palette /> },
   { type: "video", label: "Video", icon: <Video /> },
+  { type: "canvas", label: "Canvas", icon: <PenTool /> },
 ];
 
 export function AddInspirationDialog({
@@ -71,6 +74,7 @@ export function AddInspirationDialog({
 
   // image
   const fileRef = useRef<HTMLInputElement>(null);
+  const padRef = useRef<CanvasPadHandle>(null);
   const [imageUrl, setImageUrl] = useState<string | null>(item?.image_url ?? null);
   const [dims, setDims] = useState<{ w: number; h: number } | null>(
     item?.metadata?.width ? { w: Number(item.metadata.width), h: Number(item.metadata.height) } : null
@@ -151,6 +155,23 @@ export function AddInspirationDialog({
         input = { ...base, type, content };
       else if (type === "palette")
         input = { ...base, type, colors: colors.map((c) => c.toLowerCase()) };
+      else if (type === "canvas") {
+        let u = imageUrl;
+        if (padRef.current && !padRef.current.empty()) {
+          const blob = await padRef.current.toBlob();
+          if (blob)
+            u = await uploadImage(
+              "board-images",
+              new File([blob], "canvas.png", { type: "image/png" }),
+              userId
+            );
+        }
+        if (!u) {
+          toast.error("Draw something first.");
+          return;
+        }
+        input = { ...base, type, image_url: u };
+      }
       else if (type === "video" && videoMode === "file") {
         if (!videoUrl) {
           toast.error("Upload a video file first.");
@@ -395,6 +416,8 @@ export function AddInspirationDialog({
               />
             </div>
           )}
+
+          {type === "canvas" && <CanvasPad ref={padRef} initialUrl={imageUrl} />}
 
           {type === "palette" && (
             <div className="grid gap-2">

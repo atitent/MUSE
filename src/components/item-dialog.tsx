@@ -35,13 +35,13 @@ export function ItemDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
         className={
-          item.type === "image"
+          item.type === "image" || item.type === "canvas"
             ? "max-w-[min(92vw,1100px)] p-3 sm:p-4"
             : "max-w-2xl"
         }
         showCloseButton
       >
-        {item.type === "image" && item.image_url ? (
+        {(item.type === "image" || item.type === "canvas") && item.image_url ? (
           <div className="grid gap-3">
             <div className="relative mx-auto max-h-[78dvh] w-full overflow-hidden rounded-xl">
               <Image
