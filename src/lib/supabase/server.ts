@@ -25,3 +25,25 @@ export async function createClient() {
     }
   );
 }
+
+// The Auth settings endpoint reports which OAuth providers the project has
+// enabled, so the login screens can hide the Google button when it isn't set up.
+export async function isGoogleEnabled() {
+  try {
+    const res = await fetch(
+      `${process.env.NEXT_PUBLIC_SUPABASE_URL}/auth/v1/settings`,
+      {
+        headers: {
+          apikey: process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
+          Authorization: `Bearer ${process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!}`,
+        },
+        cache: "no-store",
+      }
+    );
+    if (!res.ok) return false;
+    const json = await res.json();
+    return Boolean(json?.external?.google);
+  } catch {
+    return false;
+  }
+}

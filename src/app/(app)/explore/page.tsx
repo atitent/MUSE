@@ -2,12 +2,13 @@ import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 import Link from "next/link";
 import { Compass, Search } from "lucide-react";
-import { getPublicBoards } from "@/lib/queries";
+import { getPublicBoards, searchProfiles } from "@/lib/queries";
 import { getCurrentUser } from "@/lib/queries";
 import { CATEGORIES } from "@/lib/types";
 import { EmptyState } from "@/components/empty-state";
 import { PageTransition } from "@/components/page-transition";
 import { BoardCard } from "@/components/board-card";
+import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 
 export const metadata: Metadata = { title: "Explore" };
 
@@ -24,6 +25,7 @@ export default async function ExplorePage({
   const category = sp.category;
 
   const boards = await getPublicBoards({ q, category });
+  const people = q ? await searchProfiles(q) : [];
 
   return (
     <PageTransition>
@@ -44,8 +46,8 @@ export default async function ExplorePage({
             <input
               name="q"
               defaultValue={q}
-              placeholder="Search boards…"
-              aria-label="Search public boards"
+              placeholder="Search boards or people…"
+              aria-label="Search public boards or people"
               className="w-64 rounded-xl border border-border bg-card py-2 pl-9 pr-3 text-sm outline-none transition-colors placeholder:text-faint focus:border-brand/50"
             />
             {category && <input type="hidden" name="category" value={category} />}
@@ -58,7 +60,35 @@ export default async function ExplorePage({
           </div>
         </div>
 
-        {boards.length === 0 ? (
+        {people.length > 0 && (
+          <section className="mt-8">
+            <h2 className="mb-3 text-sm font-medium uppercase tracking-wide text-muted-foreground">
+              People
+            </h2>
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+              {people.map((p) => (
+                <Link
+                  key={p.id}
+                  href={`/u/${p.username}`}
+                  className="flex items-center gap-3 rounded-2xl border border-border bg-card p-3.5 transition-colors hover:border-brand/40"
+                >
+                  <Avatar className="size-11">
+                    {p.avatar_url && <AvatarImage src={p.avatar_url} />}
+                    <AvatarFallback>{p.username.slice(0, 1).toUpperCase()}</AvatarFallback>
+                  </Avatar>
+                  <div className="min-w-0">
+                    <p className="truncate text-sm font-medium">
+                      {p.display_name ?? p.username}
+                    </p>
+                    <p className="truncate text-xs text-faint">@{p.username}</p>
+                  </div>
+                </Link>
+              ))}
+            </div>
+          </section>
+        )}
+
+        {boards.length === 0 && people.length === 0 ? (
           <div className="mt-10">
             <EmptyState
               icon={<Compass />}

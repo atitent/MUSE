@@ -1,7 +1,7 @@
 import Link from "next/link";
 import Image from "next/image";
 import { Globe, Lock } from "lucide-react";
-import { timeAgo } from "@/lib/utils";
+import { timeAgo, isVideoUrl } from "@/lib/utils";
 import type { BoardWithMeta } from "@/lib/queries";
 
 export function BoardCard({
@@ -20,14 +20,25 @@ export function BoardCard({
     >
       <div className="relative aspect-[16/10] overflow-hidden">
         {board.cover_url ? (
-          <Image
-            src={board.cover_url}
-            alt={board.title}
-            fill
-            loading="lazy"
-            sizes="(max-width: 640px) 100vw, (max-width: 1280px) 50vw, 33vw"
-            className="object-cover transition-transform duration-300 group-hover:scale-[1.03]"
-          />
+          isVideoUrl(board.cover_url) ? (
+            <video
+              src={board.cover_url}
+              muted
+              playsInline
+              preload="metadata"
+              aria-hidden
+              className="absolute inset-0 size-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
+            />
+          ) : (
+            <Image
+              src={board.cover_url}
+              alt={board.title}
+              fill
+              loading="lazy"
+              sizes="(max-width: 640px) 100vw, (max-width: 1280px) 50vw, 33vw"
+              className="object-cover transition-transform duration-300 group-hover:scale-[1.03]"
+            />
+          )
         ) : (
           <div className="grid h-full place-items-center bg-elevated">
             <span className="text-4xl font-semibold text-faint select-none">

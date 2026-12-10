@@ -8,6 +8,7 @@ import { ImagePlus, LoaderCircle } from "lucide-react";
 import { createBoard, updateBoard } from "@/app/actions/boards";
 import { uploadImage } from "@/lib/upload";
 import { CATEGORIES, type Board } from "@/lib/types";
+import { isVideoUrl } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -157,7 +158,11 @@ export function CreateBoardDialog({
             />
             {coverUrl ? (
               <div className="relative aspect-[16/9] overflow-hidden rounded-xl border border-border">
-                <Image src={coverUrl} alt="Cover" fill className="object-cover" />
+                {isVideoUrl(coverUrl) ? (
+                  <video src={coverUrl} controls playsInline className="absolute inset-0 size-full object-cover" />
+                ) : (
+                  <Image src={coverUrl} alt="Cover" fill className="object-cover" />
+                )}
                 <button
                   type="button"
                   onClick={() => setCoverUrl(null)}

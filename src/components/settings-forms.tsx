@@ -198,7 +198,7 @@ export function AppearanceSection({
     setTheme(t);
     setAccent(a);
     startTransition(async () => {
-      await setAppearance({ theme: t, accent: a });
+      await setAppearance(next);
       router.refresh();
     });
   }

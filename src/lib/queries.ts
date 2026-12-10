@@ -140,3 +140,33 @@ export async function getSavedIds(userId: string) {
     .limit(1000);
   return new Set<string>(((data as { item_id: string }[]) ?? []).map((r) => r.item_id));
 }
+
+export async function searchProfiles(q: string) {
+  const supabase = await createClient();
+  const safe = q.replace(/[,()]/g, '');
+  const { data } = await supabase
+    .from('profiles')
+    .select('id, username, display_name, avatar_url, bio')
+    .or(`username.ilike.%${safe}%,display_name.ilike.%${safe}%`)
+    .order('username')
+    .limit(8);
+  return data ?? [];
+}
+
+export async function getProfileByUsername(username: string) {
+  const supabase = await createClient();
+  const { data: profile } = await supabase
+    .from('profiles')
+    .select('*')
+    .eq('username', username)
+    .maybeSingle();
+  if (!profile) return null;
+  const { data } = await supabase
+    .from('boards')
+    .select('*, items(count)')
+    .eq('user_id', profile.id)
+    .eq('is_public', true)
+    .order('updated_at', { ascending: false })
+    .limit(60);
+  return { profile, boards: (data as BoardWithMeta[]) ?? [] };
+}

@@ -98,7 +98,7 @@ begin
     candidate := base || n;
   end loop;
   insert into public.profiles (id, username, display_name)
-  values (new.id, candidate, split_part(new.email, '@', 1));
+  values (new.id, candidate, coalesce(new.raw_user_meta_data ->> 'full_name', split_part(new.email, '@', 1)));
   return new;
 end $$;
 

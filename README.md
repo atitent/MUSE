@@ -21,8 +21,14 @@ shadcn/ui, Framer Motion and Supabase (Auth + PostgreSQL + Storage + RLS).
 - Item CRUD for 5 content types (image upload to Supabase Storage, link, note,
   color palette with copy-hex, video links *and* uploaded video files
   — MP4/WebM/OGG up to 50 MB, played inline on the board).
+- Sign in with Google (enable the provider under Supabase Auth → Third-party;
+  the button hides automatically while the provider is off).
+- Search people in Explore and browse their public profiles at `/u/username`.
+- Auto board cover: when no cover is uploaded, the first image or video added
+  becomes the board's cover (YouTube thumbnail for video links).
 - Light & dark themes plus 5 selectable accent colors (Violet, Blue, Teal,
-  Amber, Rose) in Settings → Appearance.
+  Amber, Rose) in Settings → Appearance — also available logged-out on the
+  landing and auth pages.
 - Masonry moodboard view with full-screen image preview, edit/delete,
   copy-to-board, share, "save to another board".
 - Explore page for public boards (search + category filters, creator shown).

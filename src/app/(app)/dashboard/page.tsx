@@ -9,7 +9,7 @@ import {
   getUserBoardsLite,
 } from "@/lib/queries";
 import { getCurrentUser } from "@/lib/queries";
-import { timeAgo } from "@/lib/utils";
+import { timeAgo, isVideoUrl } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/empty-state";
 import { PageTransition } from "@/components/page-transition";
@@ -126,12 +126,23 @@ export default async function DashboardPage({
                 >
                   <div className="relative h-56 sm:h-64">
                     {featured.cover_url ? (
-                      // eslint-disable-next-line @next/next/no-img-element
-                      <img
-                        src={featured.cover_url}
-                        alt={featured.title}
-                        className="absolute inset-0 h-full w-full object-cover transition-transform duration-500 group-hover:scale-[1.02]"
-                      />
+                      isVideoUrl(featured.cover_url) ? (
+                        <video
+                          src={featured.cover_url}
+                          muted
+                          playsInline
+                          preload="metadata"
+                          aria-hidden
+                          className="absolute inset-0 h-full w-full object-cover transition-transform duration-500 group-hover:scale-[1.02]"
+                        />
+                      ) : (
+                        // eslint-disable-next-line @next/next/no-img-element
+                        <img
+                          src={featured.cover_url}
+                          alt={featured.title}
+                          className="absolute inset-0 h-full w-full object-cover transition-transform duration-500 group-hover:scale-[1.02]"
+                        />
+                      )
                     ) : (
                       <div className="absolute inset-0 bg-elevated" />
                     )}

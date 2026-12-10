@@ -6,6 +6,7 @@ import { LoaderCircle } from "lucide-react";
 import {
   forgotPassword,
   signIn,
+  signInWithGoogle,
   signUp,
   updatePassword,
 } from "@/app/actions/auth";
@@ -43,9 +44,11 @@ const CONFIG = {
 export function AuthForm({
   mode,
   initialError,
+  google = false,
 }: {
   mode: keyof typeof CONFIG;
   initialError?: string;
+  google?: boolean;
 }) {
   const cfg = CONFIG[mode];
   const [state, formAction, pending] = useActionState(cfg.action, {});
@@ -132,6 +135,20 @@ export function AuthForm({
         {cfg.submit}
       </Button>
 
+      {google && (mode === "login" || mode === "register") && (
+        <>
+          <div className="flex items-center gap-3 text-xs text-faint">
+            <span className="h-px flex-1 bg-border" />
+            or
+            <span className="h-px flex-1 bg-border" />
+          </div>
+          <Button type="submit" variant="outline" formAction={signInWithGoogle}>
+            <GoogleIcon />
+            Continue with Google
+          </Button>
+        </>
+      )}
+
       <p className="text-center text-sm text-muted-foreground">
         {mode === "login" ? (
           <>
@@ -154,5 +171,16 @@ export function AuthForm({
         )}
       </p>
     </form>
+  );
+}
+
+function GoogleIcon() {
+  return (
+    <svg viewBox="0 0 24 24" className="size-4" aria-hidden>
+      <path fill="#4285F4" d="M23.52 12.27c0-.85-.08-1.66-.22-2.45H12v4.64h6.46a5.53 5.53 0 0 1-2.4 3.63v3h3.88c2.27-2.09 3.58-5.18 3.58-8.82Z" />
+      <path fill="#34A853" d="M12 24c3.24 0 5.96-1.07 7.94-2.91l-3.88-3a7.2 7.2 0 0 1-10.59-3.91H1.46v3.09A12 12 0 0 0 12 24Z" />
+      <path fill="#FBBC05" d="M5.47 14.18a7.16 7.16 0 0 1 0-4.36V6.73H1.46a12.04 12.04 0 0 0 0 10.54l4.01-3.09Z" />
+      <path fill="#EA4335" d="M12 4.82c1.74 0 3.3.6 4.53 1.77l3.38-3.38A11.97 11.97 0 0 0 12 0 12 12 0 0 0 1.46 6.73l4.01 3.09A7.14 7.14 0 0 1 12 4.82Z" />
+    </svg>
   );
 }

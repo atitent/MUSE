@@ -10,8 +10,11 @@ import {
   Share2,
   StickyNote,
 } from "lucide-react";
+import { cookies } from "next/headers";
 import { createClient } from "@/lib/supabase/server";
+import { ACCENT_COOKIE, readAppearance, THEME_COOKIE } from "@/lib/theme";
 import { Logo } from "@/components/logo";
+import { AppearanceControls } from "@/components/appearance-controls";
 import { Button } from "@/components/ui/button";
 import { HeroCollage, Showcase } from "@/components/landing-motion";
 
@@ -49,6 +52,12 @@ export default async function LandingPage() {
   } = await supabase.auth.getUser();
   if (user) redirect("/dashboard");
 
+  const store = await cookies();
+  const appearance = readAppearance(
+    store.get(THEME_COOKIE)?.value,
+    store.get(ACCENT_COOKIE)?.value
+  );
+
   return (
     <div className="flex min-h-dvh flex-col">
       <nav className="sticky top-0 z-40 border-b border-border bg-background/80 backdrop-blur">
@@ -63,6 +72,9 @@ export default async function LandingPage() {
             </Link>
           </div>
           <div className="flex items-center gap-2">
+            <div className="mr-1 hidden sm:block">
+              <AppearanceControls theme={appearance.theme} accent={appearance.accent} />
+            </div>
             <Link href="/login">
               <Button variant="ghost">Login</Button>
             </Link>

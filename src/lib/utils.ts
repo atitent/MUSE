@@ -71,3 +71,7 @@ export function validateImageFile(file: File): string | null {
     return "Image is larger than 5 MB. Pick a smaller file.";
   return null;
 }
+
+export function isVideoUrl(url: string) {
+  return /\.(mp4|webm|og[gv]|mov)(\?|$)/i.test(url);
+}

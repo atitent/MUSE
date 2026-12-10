@@ -102,3 +102,14 @@ export async function changePassword(
   if (error) return { error: "Could not update password. Re-authenticate first." };
   return { ok: true };
 }
+
+export async function signInWithGoogle() {
+  const supabase = await createClient();
+  const origin = (await headers()).get('origin') ?? '';
+  const { data, error } = await supabase.auth.signInWithOAuth({
+    provider: 'google',
+    options: { redirectTo: `${origin}/auth/confirm` },
+  });
+  if (error || !data.url) redirect('/login?error=oauth');
+  redirect(data.url);
+}

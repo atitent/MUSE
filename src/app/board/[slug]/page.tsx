@@ -112,9 +112,12 @@ export default async function BoardPage({
             {board.profiles && (
               <>
                 {" · by "}
-                <span className="text-muted-foreground">
+                <Link
+                  href={`/u/${board.profiles.username}`}
+                  className="text-muted-foreground transition-colors hover:text-brand"
+                >
                   @{board.profiles.username}
-                </span>
+                </Link>
               </>
             )}
           </p>

@@ -3,7 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
 import type { ItemType } from "@/lib/types";
-import { isHexColor, isValidUrl } from "@/lib/utils";
+import { isHexColor, isValidUrl, youtubeId } from "@/lib/utils";
 
 type ItemInput = {
   board_id: string;
@@ -76,7 +76,27 @@ export async function createItem(input: ItemInput) {
   });
   if (error) return { error: "Could not save item." };
 
+  // No cover set yet? First image or uploaded video becomes the board cover.
+  if (input.type === "image" || input.type === "video") {
+    const yt = input.external_url ? youtubeId(input.external_url) : null;
+    const autoCover =
+      input.type === "image"
+        ? input.image_url ?? null
+        : yt
+          ? `https://i.ytimg.com/vi/${yt}/hqdefault.jpg`
+          : input.metadata?.is_file
+            ? input.external_url ?? null
+            : null;
+    if (autoCover)
+      await supabase
+        .from("boards")
+        .update({ cover_url: autoCover })
+        .eq("id", input.board_id)
+        .is("cover_url", null);
+  }
+
   revalidatePath(`/board`);
+  revalidatePath("/dashboard");
   return {};
 }
 
