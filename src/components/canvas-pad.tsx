@@ -126,11 +126,6 @@ function bounds(o: ObjOp) {
   }
   return { x: o.x, y: o.y, w: o.w, h: o.h };
 }
-function overlaps(a: ObjOp, b: ObjOp) {
-  const A = bounds(a), B = bounds(b);
-  return A.x < B.x + B.w && B.x < A.x + A.w && A.y < B.y + B.h && B.y < A.y + A.h;
-}
-
 const FAMS = [
   { label: "Sans", font: '"Geist", system-ui, sans-serif' },
   { label: "Serif", font: "Georgia, serif" },
@@ -324,21 +319,19 @@ export function CanvasPad({
     return ops.current.find((o): o is ObjOp => isObj(o) && o.id === selRef.current) ?? null;
   }
 
-  // Layer arrows move an object past the ones it visually overlaps; objects
-  // that don't overlap anything share a layer, so one press = one visual step.
+  // One global stack: the ops order IS the z-order for every object type.
+  // Up/down swap with exactly one neighbouring object; nothing else reorders.
   function zmove(dir: 1 | -1) {
     const sel = selectedOp();
     if (!sel) return;
     const objs = ops.current.filter(isObj);
-    const over = objs.filter((o) => o !== sel && overlaps(sel, o));
-    if (!over.length) return;
-    const myZ = objs.indexOf(sel);
-    const anchor = dir === 1 ? over[over.length - 1] : over[0];
-    const anchorZ = objs.indexOf(anchor);
-    if ((dir === 1 && myZ > anchorZ) || (dir === -1 && myZ < anchorZ)) return;
-    const next = ops.current.filter((o) => o !== sel);
-    const at = next.indexOf(anchor);
-    next.splice(dir === 1 ? at + 1 : at, 0, sel);
+    const other = objs[objs.indexOf(sel) + dir];
+    if (!other) return;
+    const next = ops.current.slice();
+    const a = next.indexOf(sel);
+    const b = next.indexOf(other);
+    next[a] = other;
+    next[b] = sel;
     change(next);
   }
 
@@ -862,12 +855,9 @@ export function CanvasPad({
   let canDown = false;
   if (selOp) {
     const objs = ops.current.filter(isObj);
-    const over = objs.filter((o) => o !== selOp && overlaps(selOp, o));
-    if (over.length) {
-      const myZ = objs.indexOf(selOp);
-      canUp = objs.indexOf(over[over.length - 1]) > myZ;
-      canDown = objs.indexOf(over[0]) < myZ;
-    }
+    const idx = objs.indexOf(selOp);
+    canUp = idx > -1 && idx < objs.length - 1;
+    canDown = idx > 0;
   }
   const editOp = editing !== null ? ops.current.find((o): o is TextOp => o.kind === "text" && o.id === editing) : undefined;
   const menuOp = menu ? ops.current.find((o): o is TextOp => o.kind === "text" && o.id === menu.id) : undefined;
@@ -878,10 +868,9 @@ export function CanvasPad({
 
   return (
     <div className="grid gap-2">
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-start">
-        {/* Tool rail on the left so its menus never cover the canvas. */}
-        <div className="flex shrink-0 flex-col gap-2">
-          <div className="flex gap-1.5">
+      {/* Toolbar; brush/eraser panels float below, toggled by clicking the tool. */}
+      <div className="relative flex flex-wrap items-center gap-2">
+        <div className="flex gap-1.5">
             <button
               type="button"
               aria-label="Brush"
@@ -926,7 +915,7 @@ export function CanvasPad({
             </button>
           </div>
           {panel === "brush" && (
-            <div className="w-52 rounded-2xl border border-border bg-elevated p-3 text-xs shadow-xl">
+            <div className="absolute left-0 top-full z-30 mt-2 w-52 rounded-2xl border border-border bg-elevated p-3 text-xs shadow-xl">
               <div className="mb-2 flex items-center justify-between">
                 <span className="font-medium text-foreground">Brush</span>
                 <button type="button" aria-label="Close brush panel" onClick={() => setPanel(null)}>
@@ -958,7 +947,7 @@ export function CanvasPad({
             </div>
           )}
           {panel === "eraser" && (
-            <div className="w-52 rounded-2xl border border-border bg-elevated p-3 text-xs shadow-xl">
+            <div className="absolute left-0 top-full z-30 mt-2 w-52 rounded-2xl border border-border bg-elevated p-3 text-xs shadow-xl">
               <div className="mb-2 flex items-center justify-between">
                 <span className="font-medium text-foreground">Eraser</span>
                 <button type="button" aria-label="Close eraser panel" onClick={() => setPanel(null)}>
@@ -1014,8 +1003,7 @@ export function CanvasPad({
         )}
           <span className="w-10 text-center text-xs text-faint">{zoomPct}%</span>
         </div>
-        <div className="min-w-0 flex-1">
-          <div ref={wrapRef} className="relative aspect-[8/5] w-full select-none overflow-hidden rounded-xl border border-border bg-white">
+        <div ref={wrapRef} className="relative aspect-[8/5] w-full select-none overflow-hidden rounded-xl border border-border bg-white">
         <canvas
           ref={canvasRef}
           width={W}
@@ -1134,14 +1122,12 @@ export function CanvasPad({
               Clear
             </Button>
           </div>
-        </div>
-      </div>
       <p className="text-xs text-faint">
         Click the pen or eraser for its own panel (color / size); click the same tool again to
         close it. The eraser lifts ink only; strokes, text and images share the same layers — click
         any drawable (stroke, box or image) to select, move or restack it. Corner handles resize
-        boxes/images; clicks outside deselect; the layer arrows light up only when the move changes
-        something visually. Double-click text to edit, right-click it to change color, size, font.
+        boxes/images; clicks outside deselect; the layer arrows step the selection exactly one
+        position through the single stack. Double-click text to edit, right-click it to change color, size, font.
         Wheel zooms, middle-drag pans, Ctrl+V pastes an image. Your work is kept even if you close
         the panel.
       </p>
