@@ -22,6 +22,7 @@ shadcn/ui, Framer Motion and Supabase (Auth + PostgreSQL + Storage + RLS).
   color palette with copy-hex, video links *and* uploaded video files
   — MP4/WebM/OGG up to 50 MB, played inline on the board — plus a freehand
   drawing canvas: brush/eraser layers, text boxes and pasted images as selectable/movable/resizable/restackable objects, undo/redo, Ctrl+V image paste, wheel zoom, auto-saved drafts - saved as an image card).
+- Dashboard **Sketch** button: one click opens a drawing canvas on an auto-created private "Sketchboard" (created once, reused after), so quick sketches need no board-picking; the first canvas auto-becomes that board's cover.
 - Sign in with Google (enable the provider under Supabase Auth → Third-party;
   the button hides automatically while the provider is off).
 - Search people in Explore and browse their public profiles at `/u/username`.

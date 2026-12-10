@@ -16,6 +16,7 @@ import { PageTransition } from "@/components/page-transition";
 import { BoardCard } from "@/components/board-card";
 import { ItemCard } from "@/components/item-card";
 import { CreateBoardDialog } from "@/components/dialogs/create-board-dialog";
+import { QuickCanvas } from "@/components/quick-canvas";
 
 export const metadata: Metadata = { title: "Dashboard" };
 
@@ -82,6 +83,7 @@ export default async function DashboardPage({
                 </Button>
               }
             />
+            <QuickCanvas userId={profile.id} />
           </div>
         </header>
 

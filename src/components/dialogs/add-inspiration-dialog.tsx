@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState, useTransition, type ReactNode } from "react";
+import { useEffect, useRef, useState, useTransition, type ReactNode } from "react";
 import Image from "next/image";
 import { useRouter } from "next/navigation";
 import { motion } from "framer-motion";
@@ -50,6 +50,7 @@ export function AddInspirationDialog({
   boardId,
   userId,
   item,
+  defaultType,
   open: controlledOpen,
   onOpenChange,
 }: {
@@ -57,6 +58,7 @@ export function AddInspirationDialog({
   boardId: string;
   userId: string;
   item?: Item;
+  defaultType?: ItemType;
   open?: boolean;
   onOpenChange?: (v: boolean) => void;
 }) {
@@ -68,7 +70,11 @@ export function AddInspirationDialog({
     onOpenChange?.(v);
   }
   const [pending, startTransition] = useTransition();
-  const [type, setType] = useState<ItemType>(item?.type ?? "image");
+  const [type, setType] = useState<ItemType>(item?.type ?? defaultType ?? "image");
+  // The dashboard quick-sketch entry always re-opens on the canvas tab.
+  useEffect(() => {
+    if (open && defaultType && !item) setType(defaultType);
+  }, [open, defaultType, item]);
   const [title, setTitle] = useState(item?.title ?? "");
   const [description, setDescription] = useState(item?.description ?? "");
 
@@ -198,7 +204,7 @@ export function AddInspirationDialog({
   }
 
   function reset() {
-    setType("image");
+    setType(defaultType ?? "image");
     setTitle("");
     setDescription("");
     setImageUrl(null);

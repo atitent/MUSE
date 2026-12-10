@@ -114,3 +114,36 @@ export async function deleteBoard(id: string, slug: string) {
   revalidatePath(`/board/${slug}`);
   return {};
 }
+
+// Personal always-available canvas target for the dashboard "Sketch" button.
+export async function getOrCreateSketchboard(): Promise<
+  { id: string; slug: string } | { error: string }
+> {
+  const supabase = await createClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) return { error: "You must be signed in." };
+  const existing = await supabase
+    .from("boards")
+    .select("id, slug")
+    .eq("user_id", user.id)
+    .eq("title", "Sketchboard")
+    .maybeSingle();
+  if (existing.data) return existing.data as { id: string; slug: string };
+  if (existing.error) return { error: "Could not open your sketchboard." };
+  const created = await createBoard({
+    title: "Sketchboard",
+    description: "Quick canvas sketches from the dashboard.",
+    category: "Other",
+    is_public: false,
+  });
+  if ("error" in created && created.error) return { error: created.error };
+  const row = await supabase
+    .from("boards")
+    .select("id, slug")
+    .eq("slug", created.slug)
+    .single();
+  if (row.error) return { error: "Could not open your sketchboard." };
+  return row.data as { id: string; slug: string };
+}
