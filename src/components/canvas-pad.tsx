@@ -21,11 +21,25 @@ const W = 640;
 const H = 400;
 
 type Pt = { x: number; y: number };
+type Stroke = { kind: "stroke"; pts: Pt[]; color: string; size: number; eraser: boolean };
 type Op =
   | { kind: "seed"; img: HTMLImageElement }
   | { kind: "clear" }
-  | { kind: "stroke"; pts: Pt[]; color: string; size: number; eraser: boolean }
+  | Stroke
   | { kind: "image"; img: HTMLImageElement; x: number; y: number; w: number; h: number };
+
+function drawStroke(ctx: CanvasRenderingContext2D, op: Stroke) {
+  ctx.globalCompositeOperation = op.eraser ? "destination-out" : "source-over";
+  ctx.strokeStyle = op.color;
+  ctx.lineWidth = op.size;
+  ctx.lineCap = "round";
+  ctx.lineJoin = "round";
+  ctx.beginPath();
+  op.pts.forEach((p, i) => (i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)));
+  if (op.pts.length === 1) ctx.lineTo(op.pts[0].x, op.pts[0].y); // click = dot
+  ctx.stroke();
+  ctx.globalCompositeOperation = "source-over";
+}
 
 export function CanvasPad({
   ref,
@@ -37,13 +51,15 @@ export function CanvasPad({
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const ops = useRef<Op[]>([]);
   const redo = useRef<Op[]>([]);
-  const current = useRef<Extract<Op, { kind: "stroke" }> | null>(null);
+  const current = useRef<Stroke | null>(null);
   const panning = useRef<{ x: number; y: number } | null>(null);
   const view = useRef({ z: 1, ox: 0, oy: 0 });
   const [tool, setTool] = useState<"brush" | "eraser">("brush");
   const [color, setColor] = useState("#c5a3ff");
   const [size, setSize] = useState(6);
   const [zoomPct, setZoomPct] = useState(100);
+  const [, setTick] = useState(0); // re-render toolbar when history changes
+  const bump = () => setTick((t) => t + 1);
 
   const render = useCallback(() => {
     const c = canvasRef.current;
@@ -51,41 +67,38 @@ export function CanvasPad({
     if (!c || !ctx) return;
     const { z, ox, oy } = view.current;
     ctx.setTransform(1, 0, 0, 1, 0, 0);
-    ctx.fillStyle = "#ffffff";
-    ctx.fillRect(0, 0, W, H);
+    // Transparent pixels read as white via the canvas's bg-white class; the
+    // eraser really removes pixels instead of painting over them.
+    ctx.clearRect(0, 0, W, H);
     ctx.setTransform(z, 0, 0, z, ox, oy);
     for (const op of ops.current) {
       if (op.kind === "seed") ctx.drawImage(op.img, 0, 0, W, H);
-      else if (op.kind === "clear") ctx.fillRect(-ox / z, -oy / z, W / z, H / z);
+      else if (op.kind === "clear") ctx.clearRect(-ox / z, -oy / z, W / z, H / z);
       else if (op.kind === "image") ctx.drawImage(op.img, op.x, op.y, op.w, op.h);
-      else {
-        ctx.strokeStyle = op.eraser ? "#ffffff" : op.color;
-        ctx.lineWidth = op.size;
-        ctx.lineCap = "round";
-        ctx.lineJoin = "round";
-        ctx.beginPath();
-        op.pts.forEach((p, i) => (i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)));
-        if (op.pts.length === 1) ctx.lineTo(op.pts[0].x, op.pts[0].y); // click = dot
-        ctx.stroke();
-      }
+      else drawStroke(ctx, op);
     }
+    if (current.current) drawStroke(ctx, current.current); // live stroke preview
   }, []);
 
   function commit(op: Op) {
     ops.current.push(op);
     redo.current = [];
+    bump();
     render();
   }
 
   function undo() {
+    if (ops.current[ops.current.length - 1]?.kind === "seed") return; // saved art is not an action
     const op = ops.current.pop();
     if (op) redo.current.push(op);
+    bump();
     render();
   }
 
   function redoOp() {
     const op = redo.current.pop();
     if (op) ops.current.push(op);
+    bump();
     render();
   }
 
@@ -93,23 +106,38 @@ export function CanvasPad({
   useEffect(() => {
     ops.current = [];
     redo.current = [];
+    current.current = null;
     view.current = { z: 1, ox: 0, oy: 0 };
     setZoomPct(100);
     if (!initialUrl) {
       render();
+      bump();
       return;
     }
     const img = new window.Image();
     img.onload = () => {
       ops.current = [{ kind: "seed", img }];
       render();
+      bump();
     };
     img.src = initialUrl;
   }, [initialUrl, render]);
 
   useImperativeHandle(ref, () => ({
     toBlob: () =>
-      new Promise<Blob | null>((res) => canvasRef.current?.toBlob(res, "image/png")),
+      new Promise<Blob | null>((res) => {
+        const c = canvasRef.current;
+        if (!c) return res(null);
+        // Flatten onto white so erased (transparent) areas save as white.
+        const out = document.createElement("canvas");
+        out.width = W;
+        out.height = H;
+        const ctx = out.getContext("2d")!;
+        ctx.fillStyle = "#ffffff";
+        ctx.fillRect(0, 0, W, H);
+        ctx.drawImage(c, 0, 0);
+        out.toBlob(res, "image/png");
+      }),
     empty: () => !ops.current.some((o) => o.kind !== "seed"),
   }));
 
@@ -209,6 +237,7 @@ export function CanvasPad({
     }
     document.addEventListener("paste", onPaste);
     return () => document.removeEventListener("paste", onPaste);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const toolBtn = (active: boolean) =>
@@ -217,6 +246,16 @@ export function CanvasPad({
         ? "border-brand bg-brand/15 text-brand"
         : "border-border text-muted-foreground hover:text-foreground"
     }`;
+
+  const arrowBtn = (on: boolean) =>
+    `size-9 shrink-0 rounded-lg border transition-colors ${
+      on
+        ? "border-border text-foreground hover:border-brand hover:text-brand"
+        : "border-border/50 text-faint opacity-40"
+    }`;
+
+  const canUndo = ops.current.some((o) => o.kind !== "seed");
+  const canRedo = redo.current.length > 0;
 
   return (
     <div className="grid gap-2">
@@ -263,10 +302,22 @@ export function CanvasPad({
         />
         <span className="w-6 text-center text-xs text-faint">{size}</span>
         <div className="flex items-center gap-1">
-          <button type="button" aria-label="Undo" className={toolBtn(false)} onClick={undo}>
+          <button
+            type="button"
+            aria-label="Undo"
+            className={arrowBtn(canUndo)}
+            disabled={!canUndo}
+            onClick={undo}
+          >
             <Undo2 className="mx-auto size-4" />
           </button>
-          <button type="button" aria-label="Redo" className={toolBtn(false)} onClick={redoOp}>
+          <button
+            type="button"
+            aria-label="Redo"
+            className={arrowBtn(canRedo)}
+            disabled={!canRedo}
+            onClick={redoOp}
+          >
             <Redo2 className="mx-auto size-4" />
           </button>
         </div>
