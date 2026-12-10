@@ -190,6 +190,7 @@ export function AddInspirationDialog({
       toast.success(item ? "Item updated." : "Saved to board.");
       router.refresh();
       if (!item) {
+        padRef.current?.clearDraft();
         reset();
         setOpen(false);
       }
@@ -216,7 +217,12 @@ export function AddInspirationDialog({
   return (
     <Dialog open={open} onOpenChange={setOpen}>
       {trigger && <DialogTrigger asChild>{trigger}</DialogTrigger>}
-      <DialogContent className="sm:max-w-lg max-h-[90dvh] overflow-y-auto">
+      <DialogContent
+        // An accidental click outside must not discard the draft in progress;
+        // the X button, Cancel and Escape still close.
+        onInteractOutside={(e) => e.preventDefault()}
+        className="sm:max-w-lg max-h-[90dvh] overflow-y-auto"
+      >
         <DialogHeader>
           <DialogTitle>{item ? "Edit item" : "Add inspiration"}</DialogTitle>
           <DialogDescription>
@@ -417,7 +423,13 @@ export function AddInspirationDialog({
             </div>
           )}
 
-          {type === "canvas" && <CanvasPad ref={padRef} initialUrl={imageUrl} />}
+          {type === "canvas" && (
+            <CanvasPad
+              ref={padRef}
+              initialUrl={imageUrl}
+              draftKey={item ? null : `muse-canvas-draft:${boardId}`}
+            />
+          )}
 
           {type === "palette" && (
             <div className="grid gap-2">

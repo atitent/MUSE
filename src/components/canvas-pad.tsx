@@ -15,6 +15,7 @@ import { Button } from "@/components/ui/button";
 export type CanvasPadHandle = {
   toBlob: () => Promise<Blob | null>;
   empty: () => boolean;
+  clearDraft: () => void;
 };
 
 const W = 640;
@@ -28,6 +29,8 @@ type Op =
   | Stroke
   | { kind: "image"; img: HTMLImageElement; x: number; y: number; w: number; h: number };
 
+// Strokes are painted on a transparent layer above the image layer, so the
+// eraser (destination-out) can only remove strokes — never pasted/seeded images.
 function drawStroke(ctx: CanvasRenderingContext2D, op: Stroke) {
   ctx.globalCompositeOperation = op.eraser ? "destination-out" : "source-over";
   ctx.strokeStyle = op.color;
@@ -44,11 +47,14 @@ function drawStroke(ctx: CanvasRenderingContext2D, op: Stroke) {
 export function CanvasPad({
   ref,
   initialUrl,
+  draftKey,
 }: {
   ref?: Ref<CanvasPadHandle>;
   initialUrl?: string | null;
+  draftKey?: string | null;
 }) {
-  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const strokeRef = useRef<HTMLCanvasElement>(null); // top, transparent (strokes)
+  const imageRef = useRef<HTMLCanvasElement>(null); // bottom, opaque (seed + pasted)
   const ops = useRef<Op[]>([]);
   const redo = useRef<Op[]>([]);
   const current = useRef<Stroke | null>(null);
@@ -62,29 +68,78 @@ export function CanvasPad({
   const bump = () => setTick((t) => t + 1);
 
   const render = useCallback(() => {
-    const c = canvasRef.current;
-    const ctx = c?.getContext("2d");
-    if (!c || !ctx) return;
+    const top = strokeRef.current;
+    const bot = imageRef.current;
+    const sctx = top?.getContext("2d");
+    const ictx = bot?.getContext("2d");
+    if (!top || !bot || !sctx || !ictx) return;
     const { z, ox, oy } = view.current;
-    ctx.setTransform(1, 0, 0, 1, 0, 0);
-    // Transparent pixels read as white via the canvas's bg-white class; the
-    // eraser really removes pixels instead of painting over them.
-    ctx.clearRect(0, 0, W, H);
-    ctx.setTransform(z, 0, 0, z, ox, oy);
+    sctx.setTransform(1, 0, 0, 1, 0, 0);
+    sctx.clearRect(0, 0, W, H);
+    ictx.setTransform(1, 0, 0, 1, 0, 0);
+    ictx.clearRect(0, 0, W, H);
     for (const op of ops.current) {
-      if (op.kind === "seed") ctx.drawImage(op.img, 0, 0, W, H);
-      else if (op.kind === "clear") ctx.clearRect(-ox / z, -oy / z, W / z, H / z);
-      else if (op.kind === "image") ctx.drawImage(op.img, op.x, op.y, op.w, op.h);
-      else drawStroke(ctx, op);
+      if (op.kind === "seed") {
+        ictx.setTransform(z, 0, 0, z, ox, oy);
+        ictx.drawImage(op.img, 0, 0, W, H);
+      } else if (op.kind === "image") {
+        ictx.setTransform(z, 0, 0, z, ox, oy);
+        ictx.drawImage(op.img, op.x, op.y, op.w, op.h);
+      } else if (op.kind === "clear") {
+        sctx.setTransform(1, 0, 0, 1, 0, 0);
+        sctx.clearRect(0, 0, W, H);
+        ictx.setTransform(1, 0, 0, 1, 0, 0);
+        ictx.clearRect(0, 0, W, H);
+      } else {
+        sctx.setTransform(z, 0, 0, z, ox, oy);
+        drawStroke(sctx, op);
+      }
     }
-    if (current.current) drawStroke(ctx, current.current); // live stroke preview
+    if (current.current) {
+      // Live preview: draw the in-progress stroke before the pointer is released.
+      sctx.setTransform(z, 0, 0, z, ox, oy);
+      drawStroke(sctx, current.current);
+    }
   }, []);
+
+  // Composite the two layers onto white for export (erased areas become white).
+  function snapshot(): HTMLCanvasElement | null {
+    const top = strokeRef.current;
+    const bot = imageRef.current;
+    if (!top || !bot) return null;
+    const out = document.createElement("canvas");
+    out.width = W;
+    out.height = H;
+    const ctx = out.getContext("2d")!;
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(0, 0, W, H);
+    ctx.drawImage(bot, 0, 0);
+    ctx.drawImage(top, 0, 0);
+    return out;
+  }
+
+  // Debounced draft persistence so a closed/reopened pad restores the drawing.
+  const draftTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  function persistDraft() {
+    if (!draftKey) return;
+    const data = snapshot()?.toDataURL("image/png"); // lock state at commit time
+    if (!data) return;
+    clearTimeout(draftTimer.current);
+    draftTimer.current = setTimeout(() => {
+      try {
+        localStorage.setItem(draftKey, data);
+      } catch {
+        // shortcut: quota/serialization fail drops the draft, not the drawing.
+      }
+    }, 400);
+  }
 
   function commit(op: Op) {
     ops.current.push(op);
     redo.current = [];
     bump();
     render();
+    persistDraft();
   }
 
   function undo() {
@@ -93,6 +148,7 @@ export function CanvasPad({
     if (op) redo.current.push(op);
     bump();
     render();
+    persistDraft();
   }
 
   function redoOp() {
@@ -100,16 +156,20 @@ export function CanvasPad({
     if (op) ops.current.push(op);
     bump();
     render();
+    persistDraft();
   }
 
-  // Seed from the saved PNG when editing (strokes merge on top; no layers).
+  // Seed from the saved PNG (editing) or the stored draft (reopening), then
+  // strokes merge on top. No layers/undo across sessions.
   useEffect(() => {
     ops.current = [];
     redo.current = [];
     current.current = null;
     view.current = { z: 1, ox: 0, oy: 0 };
     setZoomPct(100);
-    if (!initialUrl) {
+    const src =
+      initialUrl ?? (draftKey ? localStorage.getItem(draftKey) : null);
+    if (!src) {
       render();
       bump();
       return;
@@ -120,29 +180,30 @@ export function CanvasPad({
       render();
       bump();
     };
-    img.src = initialUrl;
-  }, [initialUrl, render]);
+    img.src = src;
+  }, [initialUrl, draftKey, render]);
 
-  useImperativeHandle(ref, () => ({
-    toBlob: () =>
-      new Promise<Blob | null>((res) => {
-        const c = canvasRef.current;
-        if (!c) return res(null);
-        // Flatten onto white so erased (transparent) areas save as white.
-        const out = document.createElement("canvas");
-        out.width = W;
-        out.height = H;
-        const ctx = out.getContext("2d")!;
-        ctx.fillStyle = "#ffffff";
-        ctx.fillRect(0, 0, W, H);
-        ctx.drawImage(c, 0, 0);
-        out.toBlob(res, "image/png");
-      }),
-    empty: () => !ops.current.some((o) => o.kind !== "seed"),
-  }));
+  useEffect(() => () => clearTimeout(draftTimer.current), []);
+
+  useImperativeHandle(
+    ref,
+    () => ({
+      toBlob: () =>
+        new Promise<Blob | null>((res) => {
+          const out = snapshot();
+          if (!out) return res(null);
+          out.toBlob(res, "image/png");
+        }),
+      empty: () => ops.current.length === 0,
+      clearDraft: () => {
+        if (draftKey) localStorage.removeItem(draftKey);
+      },
+    }),
+    [draftKey]
+  );
 
   function toWorld(clientX: number, clientY: number): Pt {
-    const c = canvasRef.current!;
+    const c = strokeRef.current!;
     const r = c.getBoundingClientRect();
     const { z, ox, oy } = view.current;
     return {
@@ -152,7 +213,7 @@ export function CanvasPad({
   }
 
   function down(e: ReactPointerEvent<HTMLCanvasElement>) {
-    const c = canvasRef.current;
+    const c = strokeRef.current;
     if (!c) return;
     c.setPointerCapture(e.pointerId);
     if (e.button === 1) {
@@ -171,7 +232,7 @@ export function CanvasPad({
 
   function move(e: ReactPointerEvent<HTMLCanvasElement>) {
     if (panning.current) {
-      const c = canvasRef.current!;
+      const c = strokeRef.current!;
       const r = c.getBoundingClientRect();
       const k = W / r.width;
       view.current.ox += (e.clientX - panning.current.x) * k;
@@ -195,7 +256,7 @@ export function CanvasPad({
 
   // Wheel zoom toward the cursor; native listener so preventDefault works.
   useEffect(() => {
-    const c = canvasRef.current;
+    const c = strokeRef.current;
     if (!c) return;
     function onWheel(e: WheelEvent) {
       e.preventDefault();
@@ -238,7 +299,7 @@ export function CanvasPad({
     document.addEventListener("paste", onPaste);
     return () => document.removeEventListener("paste", onPaste);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [draftKey]);
 
   const toolBtn = (active: boolean) =>
     `size-9 shrink-0 rounded-lg border transition-colors ${
@@ -327,19 +388,32 @@ export function CanvasPad({
           Clear
         </Button>
       </div>
-      <canvas
-        ref={canvasRef}
-        width={W}
-        height={H}
-        onPointerDown={down}
-        onPointerMove={move}
-        onPointerUp={up}
-        onPointerCancel={up}
-        onContextMenu={(e) => e.preventDefault()}
-        className="aspect-[8/5] w-full cursor-crosshair touch-none rounded-xl border border-border bg-white"
-      />
+      <div className="relative aspect-[8/5] w-full select-none overflow-hidden rounded-xl border border-border bg-white">
+        {/* Bottom layer: seeded + pasted images (eraser cannot reach these). */}
+        <canvas
+          ref={imageRef}
+          width={W}
+          height={H}
+          aria-hidden
+          className="absolute inset-0 h-full w-full"
+        />
+        {/* Top layer: brush/eraser strokes, transparent so images show through. */}
+        <canvas
+          ref={strokeRef}
+          width={W}
+          height={H}
+          onPointerDown={down}
+          onPointerMove={move}
+          onPointerUp={up}
+          onPointerCancel={up}
+          onContextMenu={(e) => e.preventDefault()}
+          className="absolute inset-0 h-full w-full cursor-crosshair touch-none"
+        />
+      </div>
       <p className="text-xs text-faint">
-        Brush, eraser, undo/redo. Ctrl+V pastes an image; wheel zooms, middle-drag pans.
+        Brush, eraser, undo/redo. Eraser only lifts your strokes, never images.
+        Ctrl+V pastes an image; wheel zooms, middle-drag pans. Your work is kept
+        even if you close the panel.
       </p>
     </div>
   );
