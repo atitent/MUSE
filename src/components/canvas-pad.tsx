@@ -14,6 +14,7 @@ import {
   ArrowDownToLine,
   ArrowUpToLine,
   Eraser,
+  MousePointer2,
   PenLine,
   Redo2,
   Trash2,
@@ -42,7 +43,7 @@ type SeedOp = { kind: "seed"; img: HTMLImageElement };
 type DraftOp = { kind: "draft"; img: HTMLImageElement };
 type ClearOp = { kind: "clear" };
 type Op = SeedOp | DraftOp | ClearOp | Stroke | Erase | TextOp | ImageOp;
-type ObjOp = Stroke | TextOp | ImageOp; // selectable / movable / restackable objects
+type ObjOp = TextOp | ImageOp; // selectable objects (drawings are ink, not objects)
 type Live = { pts: Pt[]; color?: string; size: number; erasing: boolean };
 
 function drawStrokePath(ctx: CanvasRenderingContext2D, pts: Pt[], color: string, size: number) {
@@ -111,19 +112,8 @@ function drawText(ctx: CanvasRenderingContext2D, op: TextOp) {
 
 let nextId = 1;
 
-const isObj = (o: Op): o is ObjOp => o.kind === "image" || o.kind === "text" || o.kind === "stroke";
+const isObj = (o: Op): o is ObjOp => o.kind === "image" || o.kind === "text";
 function bounds(o: ObjOp) {
-  if (o.kind === "stroke") {
-    const pad = o.size / 2 + 4;
-    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
-    for (const p of o.pts) {
-      if (p.x < x0) x0 = p.x;
-      if (p.y < y0) y0 = p.y;
-      if (p.x > x1) x1 = p.x;
-      if (p.y > y1) y1 = p.y;
-    }
-    return { x: x0 - pad, y: y0 - pad, w: x1 - x0 + 2 * pad, h: y1 - y0 + 2 * pad };
-  }
   return { x: o.x, y: o.y, w: o.w, h: o.h };
 }
 const FAMS = [
@@ -160,10 +150,12 @@ export function CanvasPad({
   const panning = useRef<Pt | null>(null);
   const drag = useRef<Drag>(null);
   const moved = useRef(false);
-  const clickedOn = useRef<ObjOp | null>(null);
   const [selId, setSelId] = useState<number | null>(null);
   const selRef = useRef<number | null>(null);
   selRef.current = selId;
+  // Handlers need selRef updated before their synchronous render() calls —
+  // relying on the line above alone delays selection chrome to the next click.
+  const select = (id: number | null) => { selRef.current = id; setSelId(id); };
   const [editing, setEditing] = useState<number | null>(null);
   const editingRef = useRef<number | null>(null);
   editingRef.current = editing;
@@ -172,7 +164,7 @@ export function CanvasPad({
   const [panel, setPanel] = useState<"brush" | "eraser" | null>(null);
   const [wrapW, setWrapW] = useState(0);
   const view = useRef({ z: 1, ox: 0, oy: 0 });
-  const [tool, setTool] = useState<"brush" | "eraser" | "text">("brush");
+  const [tool, setTool] = useState<"brush" | "eraser" | "text" | "select">("brush");
   const [color, setColor] = useState("#c5a3ff");
   const [size, setSize] = useState(6);
   const [eraserSize, setEraserSize] = useState(15);
@@ -248,13 +240,11 @@ export function CanvasPad({
       ctx.setLineDash([6 / z, 4 / z]);
       ctx.strokeRect(b.x, b.y, b.w, b.h);
       ctx.setLineDash([]);
-      if (sel.kind !== "stroke") {
-        ctx.fillStyle = "#ffffff";
-        const hs = HANDLE / z;
-        for (const [p] of handlePoints(sel)) {
-          ctx.fillRect(p.x - hs / 2, p.y - hs / 2, hs, hs);
-          ctx.strokeRect(p.x - hs / 2, p.y - hs / 2, hs, hs);
-        }
+      ctx.fillStyle = "#ffffff";
+      const hs = HANDLE / z;
+      for (const [p] of handlePoints(sel)) {
+        ctx.fillRect(p.x - hs / 2, p.y - hs / 2, hs, hs);
+        ctx.strokeRect(p.x - hs / 2, p.y - hs / 2, hs, hs);
       }
     }
   }, [color]);
@@ -278,7 +268,7 @@ export function CanvasPad({
   function change(next: Op[], keepSel = true) {
     pushHistory();
     ops.current = next;
-    if (!keepSel) setSelId(null);
+    if (!keepSel) select(null);
     bump();
     render();
     persistDraft();
@@ -298,7 +288,7 @@ export function CanvasPad({
     fut.current.push(ops.current);
     ops.current = prev;
     setEditing(null);
-    setSelId(null);
+    select(null);
     setMenu(null);
     bump();
     render();
@@ -339,7 +329,7 @@ export function CanvasPad({
     const sel = selectedOp();
     if (!sel) return;
     if (editingRef.current === sel.id) setEditing(null);
-    setSelId(null);
+    select(null);
     change(ops.current.filter((o) => o !== sel));
   }
 
@@ -409,7 +399,7 @@ export function CanvasPad({
     fut.current = [];
     current.current = null;
     drag.current = null;
-    setSelId(null);
+    select(null);
     setEditing(null);
     view.current = { z: 1, ox: 0, oy: 0 };
     setZoomPct(100);
@@ -515,7 +505,7 @@ export function CanvasPad({
   );
 
   function startEdit(op: TextOp) {
-    setSelId(op.id);
+    select(op.id);
     setEditing(op.id);
     setEditText(op.text);
   }
@@ -548,7 +538,7 @@ export function CanvasPad({
     if (o && o.kind === "text") {
       const r = wrapRef.current!.getBoundingClientRect();
       pushHistory();
-      setSelId(o.id);
+      select(o.id);
       setMenu({
         id: o.id,
         x: Math.min(e.clientX - r.left, r.width - 190),
@@ -609,21 +599,36 @@ export function CanvasPad({
     const cv = toCanvas(e.clientX, e.clientY);
     const pt = toWorld(e.clientX, e.clientY);
     if (tool === "text") {
+      // While the text tool is active, dragging an existing text box moves it
+      // instead of starting a new area.
+      let hit: TextOp | null = null;
+      for (let i = ops.current.length - 1; i >= 0; i--) {
+        const o = ops.current[i];
+        if (o.kind === "text" && pt.x >= o.x && pt.x <= o.x + o.w && pt.y >= o.y && pt.y <= o.y + o.h) { hit = o; break; }
+      }
+      if (hit) {
+        const copy = { ...hit };
+        ops.current = ops.current.map((o) => (o === hit ? copy : o));
+        select(copy.id);
+        pushHistory();
+        drag.current = { mode: "move", op: copy, last: pt };
+        return;
+      }
       drag.current = { mode: "area", origin: pt };
       area.current = { a: pt, b: pt };
       return;
     }
-    const sel = selectedOp();
-    if (sel) {
-      // Resize handles / move for text & images.
-      if (sel.kind !== "stroke") {
+    if (tool === "select") {
+      // Only the Select tool picks things up — brush/eraser/text never hijack.
+      const sel = selectedOp();
+      if (sel) {
         for (const [p, edge] of handlePoints(sel)) {
           const hx = p.x * z + ox;
           const hy = p.y * z + oy;
           if (Math.abs(cv.x - hx) <= HANDLE && Math.abs(cv.y - hy) <= HANDLE) {
             const copy = { ...sel };
             ops.current = ops.current.map((o) => (o === sel ? copy : o));
-            setSelId(copy.id);
+            select(copy.id);
             pushHistory();
             drag.current = { mode: "resize", op: copy, edge, start: { ...copy }, origin: pt };
             return;
@@ -632,25 +637,27 @@ export function CanvasPad({
         if (pt.x >= sel.x && pt.x <= sel.x + sel.w && pt.y >= sel.y && pt.y <= sel.y + sel.h) {
           const copy = { ...sel };
           ops.current = ops.current.map((o) => (o === sel ? copy : o));
-          setSelId(copy.id);
-          pushHistory();
-          drag.current = { mode: "move", op: copy, last: pt };
-          return;
-        }
-      } else {
-        // Strokes move as a whole (no resize handles).
-        const b = bounds(sel);
-        if (pt.x >= b.x && pt.x <= b.x + b.w && pt.y >= b.y && pt.y <= b.y + b.h) {
-          const copy: Stroke = { ...sel, pts: sel.pts.map((p) => ({ ...p })) };
-          ops.current = ops.current.map((o) => (o === sel ? copy : o));
-          setSelId(copy.id);
+          select(copy.id);
           pushHistory();
           drag.current = { mode: "move", op: copy, last: pt };
           return;
         }
       }
+      const hit = objAt(pt);
+      if (hit) {
+        const copy = { ...hit };
+        ops.current = ops.current.map((o) => (o === hit ? copy : o));
+        select(copy.id);
+        pushHistory();
+        drag.current = { mode: "move", op: copy, last: pt };
+        render();
+        return;
+      }
+      select(null);
+      panning.current = { x: e.clientX, y: e.clientY }; // drag empty space = pan
+      render();
+      return;
     }
-    clickedOn.current = objAt(pt);
     current.current = tool === "eraser"
       ? { pts: [pt], size: eraserSize, erasing: true }
       : { pts: [pt], color, size, erasing: false };
@@ -681,15 +688,8 @@ export function CanvasPad({
         moved.current = true;
         const dx = pt.x - d.last.x;
         const dy = pt.y - d.last.y;
-        if (d.op.kind === "stroke") {
-          for (const p of d.op.pts) {
-            p.x += dx;
-            p.y += dy;
-          }
-        } else {
-          d.op.x += dx;
-          d.op.y += dy;
-        }
+        d.op.x += dx;
+        d.op.y += dy;
         d.last = pt;
       } else {
         moved.current = true;
@@ -757,17 +757,9 @@ export function CanvasPad({
     if (current.current) {
       const live = current.current;
       current.current = null;
-      if (!moved.current && clickedOn.current) {
-        // a still click on an object selects it instead of dotting it
-        if (clickedOn.current.id === selRef.current) setSelId(null);
-        else setSelId(clickedOn.current.id);
-        render();
-      } else {
-        setSelId(null); // any new ink deselects the object
-        if (live.erasing) commit({ kind: "erase", pts: live.pts, size: live.size });
-        else commit({ kind: "stroke", id: nextId++, pts: live.pts, color: live.color ?? color, size: live.size });
-      }
-      clickedOn.current = null;
+      select(null); // drawing commits; any selection clears
+      if (live.erasing) commit({ kind: "erase", pts: live.pts, size: live.size });
+      else commit({ kind: "stroke", id: nextId++, pts: live.pts, color: live.color ?? color, size: live.size });
     }
   }
 
@@ -824,7 +816,7 @@ export function CanvasPad({
           h,
         };
         commit(op);
-        setSelId(op.id);
+        select(op.id);
         render();
       };
       img.src = url;
@@ -913,6 +905,18 @@ export function CanvasPad({
             >
               <Type className="mx-auto size-4" />
             </button>
+            <button
+              type="button"
+              aria-label="Select / navigate"
+              aria-pressed={tool === "select"}
+              className={toolBtn(tool === "select")}
+              onClick={() => {
+                setTool("select");
+                setPanel(null);
+              }}
+            >
+              <MousePointer2 className="mx-auto size-4" />
+            </button>
           </div>
           {panel === "brush" && (
             <div className="absolute left-0 top-full z-30 mt-2 w-52 rounded-2xl border border-border bg-elevated p-3 text-xs shadow-xl">
@@ -996,7 +1000,7 @@ export function CanvasPad({
             <button type="button" aria-label="Move layer down" className={arrowBtn(canDown)} disabled={!canDown} onClick={() => zmove(-1)}>
               <ArrowDownToLine className="mx-auto size-4" />
             </button>
-            <button type="button" aria-label="Delete selected" className={toolBtn(false)} onClick={deleteSel}>
+            <button type="button" aria-label="Delete selected" className={arrowBtn(true)} onClick={deleteSel}>
               <Trash2 className="mx-auto size-4" />
             </button>
           </div>
@@ -1015,7 +1019,7 @@ export function CanvasPad({
           onDoubleClick={dblClick}
           onContextMenu={onCtxMenu}
           className={`absolute inset-0 h-full w-full touch-none ${
-            tool === "text" ? "cursor-text" : "cursor-crosshair"
+            tool === "text" ? "cursor-text" : tool === "select" ? "cursor-default" : "cursor-crosshair"
           }`}
         />
         {editOp && k > 0 && (
@@ -1124,10 +1128,11 @@ export function CanvasPad({
           </div>
       <p className="text-xs text-faint">
         Click the pen or eraser for its own panel (color / size); click the same tool again to
-        close it. The eraser lifts ink only; strokes, text and images share the same layers — click
-        any drawable (stroke, box or image) to select, move or restack it. Corner handles resize
-        boxes/images; clicks outside deselect; the layer arrows step the selection exactly one
-        position through the single stack. Double-click text to edit, right-click it to change color, size, font.
+        close it. The eraser punches ink only — never images or text, and drawings themselves are
+        ink: fix them with undo or the eraser. Use the Select tool to click objects (text boxes,
+        images) to move, restack or delete them; drag empty canvas to pan. Corner handles resize
+        objects; the layer arrows step one position at a time through the single stack, which
+        includes your drawings. Double-click text to edit, right-click it to change color, size, font.
         Wheel zooms, middle-drag pans, Ctrl+V pastes an image. Your work is kept even if you close
         the panel.
       </p>

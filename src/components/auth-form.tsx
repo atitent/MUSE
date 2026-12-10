@@ -1,8 +1,8 @@
 "use client";
 
-import { useActionState } from "react";
+import { useActionState, useState } from "react";
 import Link from "next/link";
-import { LoaderCircle } from "lucide-react";
+import { LoaderCircle, Eye, EyeOff } from "lucide-react";
 import {
   forgotPassword,
   signIn,
@@ -40,6 +40,46 @@ const CONFIG = {
     submit: "Update password",
   },
 } as const;
+
+// Password input with a reveal toggle; type="button" so it never submits.
+function PasswordField({
+  id,
+  label,
+  autoComplete,
+  minLength,
+}: {
+  id: string;
+  label: string;
+  autoComplete: string;
+  minLength?: number;
+}) {
+  const [show, setShow] = useState(false);
+  return (
+    <div className="grid gap-2">
+      <Label htmlFor={id}>{label}</Label>
+      <div className="relative">
+        <Input
+          id={id}
+          name={id}
+          type={show ? "text" : "password"}
+          required
+          minLength={minLength}
+          autoComplete={autoComplete}
+          placeholder="••••••••"
+          className="pr-10"
+        />
+        <button
+          type="button"
+          onClick={() => setShow((s) => !s)}
+          aria-label={show ? "Hide password" : "Show password"}
+          className="absolute right-0 top-0 grid h-full w-10 place-items-center text-faint transition-colors hover:text-foreground"
+        >
+          {show ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
+        </button>
+      </div>
+    </div>
+  );
+}
 
 export function AuthForm({
   mode,
@@ -86,33 +126,16 @@ export function AuthForm({
       )}
 
       {(mode === "login" || mode === "register" || mode === "reset") && (
-        <div className="grid gap-2">
-          <Label htmlFor="password">Password</Label>
-          <Input
-            id="password"
-            name="password"
-            type="password"
-            required
-            minLength={mode === "login" ? undefined : 8}
-            autoComplete={mode === "login" ? "current-password" : "new-password"}
-            placeholder="••••••••"
-          />
-        </div>
+        <PasswordField
+          id="password"
+          label="Password"
+          autoComplete={mode === "login" ? "current-password" : "new-password"}
+          minLength={mode === "login" ? undefined : 8}
+        />
       )}
 
       {mode === "register" && (
-        <div className="grid gap-2">
-          <Label htmlFor="confirm">Confirm password</Label>
-          <Input
-            id="confirm"
-            name="confirm"
-            type="password"
-            required
-            minLength={8}
-            autoComplete="new-password"
-            placeholder="••••••••"
-          />
-        </div>
+        <PasswordField id="confirm" label="Confirm password" autoComplete="new-password" minLength={8} />
       )}
 
       {(state.error || initialError) && (

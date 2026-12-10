@@ -251,7 +251,7 @@ export function AddInspirationDialog({
                     : "text-muted-foreground hover:text-foreground"
                 }`}
               >
-                <span className="size-4.5">{t.icon}</span>
+                <span className="grid size-4.5 place-items-center [&>svg]:size-4.5">{t.icon}</span>
                 {t.label}
               </button>
             ))}
