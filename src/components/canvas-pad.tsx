@@ -34,26 +34,44 @@ const H = 400;
 const HANDLE = 9; // selection handle half-size, canvas px
 
 type Pt = { x: number; y: number };
-type Stroke = { kind: "stroke"; pts: Pt[]; color: string; size: number; eraser: boolean };
+type Stroke = { kind: "stroke"; id: number; pts: Pt[]; color: string; size: number };
+type Erase = { kind: "erase"; pts: Pt[]; size: number };
 type TextOp = { kind: "text"; id: number; x: number; y: number; w: number; h: number; text: string; color: string; size: number; font?: string };
 type ImageOp = { kind: "image"; id: number; img: HTMLImageElement; x: number; y: number; w: number; h: number };
 type SeedOp = { kind: "seed"; img: HTMLImageElement };
 type DraftOp = { kind: "draft"; img: HTMLImageElement };
 type ClearOp = { kind: "clear" };
-type Op = SeedOp | DraftOp | ClearOp | Stroke | TextOp | ImageOp;
-type ObjOp = TextOp | ImageOp; // selectable / movable / restackable objects
+type Op = SeedOp | DraftOp | ClearOp | Stroke | Erase | TextOp | ImageOp;
+type ObjOp = Stroke | TextOp | ImageOp; // selectable / movable / restackable objects
+type Live = { pts: Pt[]; color?: string; size: number; erasing: boolean };
 
-function drawStroke(ctx: CanvasRenderingContext2D, op: Stroke) {
-  ctx.globalCompositeOperation = op.eraser ? "destination-out" : "source-over";
-  ctx.strokeStyle = op.color;
-  ctx.lineWidth = op.size;
+function drawStrokePath(ctx: CanvasRenderingContext2D, pts: Pt[], color: string, size: number) {
+  ctx.save();
+  ctx.globalCompositeOperation = "source-over";
+  ctx.strokeStyle = color;
+  ctx.lineWidth = size;
   ctx.lineCap = "round";
   ctx.lineJoin = "round";
   ctx.beginPath();
-  op.pts.forEach((p, i) => (i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)));
-  if (op.pts.length === 1) ctx.lineTo(op.pts[0].x, op.pts[0].y); // click = dot
+  pts.forEach((p, i) => (i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)));
+  if (pts.length === 1) ctx.lineTo(pts[0].x, pts[0].y); // click = dot
   ctx.stroke();
-  ctx.globalCompositeOperation = "source-over";
+  ctx.restore();
+}
+
+// Eraser removes ink only: rendered into the per-stroke scratch with
+// destination-out, so images/text underneath are never touched.
+function drawErasePath(ctx: CanvasRenderingContext2D, pts: Pt[], size: number) {
+  ctx.save();
+  ctx.globalCompositeOperation = "destination-out";
+  ctx.lineWidth = size;
+  ctx.lineCap = "round";
+  ctx.lineJoin = "round";
+  ctx.beginPath();
+  pts.forEach((p, i) => (i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)));
+  if (pts.length === 1) ctx.lineTo(pts[0].x, pts[0].y);
+  ctx.stroke();
+  ctx.restore();
 }
 
 // Word-wrapped text, centered both axes inside its box (clipped; the editor
@@ -93,9 +111,24 @@ function drawText(ctx: CanvasRenderingContext2D, op: TextOp) {
 
 let nextId = 1;
 
-const isObj = (o: Op): o is ObjOp => o.kind === "image" || o.kind === "text";
+const isObj = (o: Op): o is ObjOp => o.kind === "image" || o.kind === "text" || o.kind === "stroke";
+function bounds(o: ObjOp) {
+  if (o.kind === "stroke") {
+    const pad = o.size / 2 + 4;
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (const p of o.pts) {
+      if (p.x < x0) x0 = p.x;
+      if (p.y < y0) y0 = p.y;
+      if (p.x > x1) x1 = p.x;
+      if (p.y > y1) y1 = p.y;
+    }
+    return { x: x0 - pad, y: y0 - pad, w: x1 - x0 + 2 * pad, h: y1 - y0 + 2 * pad };
+  }
+  return { x: o.x, y: o.y, w: o.w, h: o.h };
+}
 function overlaps(a: ObjOp, b: ObjOp) {
-  return a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+  const A = bounds(a), B = bounds(b);
+  return A.x < B.x + B.w && B.x < A.x + A.w && A.y < B.y + B.h && B.y < A.y + A.h;
 }
 
 const FAMS = [
@@ -107,7 +140,7 @@ const FAMS = [
 
 type Drag =
   | { mode: "move"; op: ObjOp; last: Pt }
-  | { mode: "resize"; op: ObjOp; edge: string; start: { x: number; y: number; w: number; h: number }; origin: Pt }
+  | { mode: "resize"; op: TextOp | ImageOp; edge: string; start: { x: number; y: number; w: number; h: number }; origin: Pt }
   | { mode: "area"; origin: Pt }
   | null;
 
@@ -122,13 +155,12 @@ export function CanvasPad({
 }) {
   const wrapRef = useRef<HTMLDivElement>(null);
   const taRef = useRef<HTMLTextAreaElement>(null);
-  const colorRef = useRef<HTMLInputElement>(null);
-  const strokeRef = useRef<HTMLCanvasElement>(null); // top, transparent (ink)
-  const imageRef = useRef<HTMLCanvasElement>(null); // bottom (image + text objects)
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const scratch = useRef<HTMLCanvasElement | null>(null);
   const ops = useRef<Op[]>([]);
   const hist = useRef<Op[][]>([]); // snapshot-based undo of every action
   const fut = useRef<Op[][]>([]);
-  const current = useRef<Stroke | null>(null);
+  const current = useRef<Live | null>(null);
   const area = useRef<{ a: Pt; b: Pt } | null>(null);
   const panning = useRef<Pt | null>(null);
   const drag = useRef<Drag>(null);
@@ -142,80 +174,97 @@ export function CanvasPad({
   editingRef.current = editing;
   const [editText, setEditText] = useState("");
   const [menu, setMenu] = useState<{ id: number; x: number; y: number } | null>(null);
+  const [panel, setPanel] = useState<"brush" | "eraser" | null>(null);
   const [wrapW, setWrapW] = useState(0);
   const view = useRef({ z: 1, ox: 0, oy: 0 });
   const [tool, setTool] = useState<"brush" | "eraser" | "text">("brush");
   const [color, setColor] = useState("#c5a3ff");
   const [size, setSize] = useState(6);
+  const [eraserSize, setEraserSize] = useState(15);
   const [zoomPct, setZoomPct] = useState(100);
   const [, setTick] = useState(0); // re-render toolbar/overlay when refs change
   const bump = () => setTick((t) => t + 1);
 
+  // One composite in op order, so strokes, text and images share the same
+  // z-order. Erases are folded into the strokes *below* them (ink only).
   const render = useCallback(() => {
-    const top = strokeRef.current;
-    const bot = imageRef.current;
-    const sctx = top?.getContext("2d");
-    const ictx = bot?.getContext("2d");
-    if (!top || !bot || !sctx || !ictx) return;
+    const ctx = canvasRef.current?.getContext("2d");
+    if (!ctx || !canvasRef.current) return;
+    if (!scratch.current) {
+      scratch.current = document.createElement("canvas");
+      scratch.current.width = W;
+      scratch.current.height = H;
+    }
+    const sctx = scratch.current.getContext("2d")!;
     const { z, ox, oy } = view.current;
-    sctx.setTransform(1, 0, 0, 1, 0, 0);
-    sctx.clearRect(0, 0, W, H);
-    ictx.setTransform(1, 0, 0, 1, 0, 0);
-    ictx.clearRect(0, 0, W, H);
-    for (const op of ops.current) {
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, W, H);
+    const list = ops.current;
+    for (let i = 0; i < list.length; i++) {
+      const op = list[i];
       if (op.kind === "seed" || op.kind === "draft") {
-        const ctx = op.kind === "draft" ? sctx : ictx; // restored drafts stay erasable
         ctx.setTransform(z, 0, 0, z, ox, oy);
         ctx.drawImage(op.img, 0, 0, W, H);
       } else if (op.kind === "image") {
-        ictx.setTransform(z, 0, 0, z, ox, oy);
-        ictx.drawImage(op.img, op.x, op.y, op.w, op.h);
+        ctx.setTransform(z, 0, 0, z, ox, oy);
+        ctx.drawImage(op.img, op.x, op.y, op.w, op.h);
       } else if (op.kind === "text") {
         if (op.id === editingRef.current) continue; // textarea shows it live
-        ictx.setTransform(z, 0, 0, z, ox, oy);
-        drawText(ictx, op);
+        ctx.setTransform(z, 0, 0, z, ox, oy);
+        drawText(ctx, op);
       } else if (op.kind === "clear") {
+        ctx.setTransform(1, 0, 0, 1, 0, 0);
+        ctx.clearRect(0, 0, W, H);
+      } else if (op.kind === "stroke") {
+        // Redraw this stroke on scratch, trimmed by every eraser above it.
         sctx.setTransform(1, 0, 0, 1, 0, 0);
         sctx.clearRect(0, 0, W, H);
-        ictx.setTransform(1, 0, 0, 1, 0, 0);
-        ictx.clearRect(0, 0, W, H);
-      } else {
         sctx.setTransform(z, 0, 0, z, ox, oy);
-        drawStroke(sctx, op);
+        drawStrokePath(sctx, op.pts, op.color, op.size);
+        for (let j = i + 1; j < list.length; j++) {
+          const q = list[j];
+          if (q.kind === "erase") drawErasePath(sctx, q.pts, q.size);
+        }
+        if (current.current?.erasing) drawErasePath(sctx, current.current.pts, current.current.size);
+        ctx.setTransform(1, 0, 0, 1, 0, 0);
+        ctx.drawImage(scratch.current, 0, 0);
       }
+      // erase ops draw nothing — their effect is folded into the strokes above.
     }
-    if (current.current) {
-      sctx.setTransform(z, 0, 0, z, ox, oy);
-      drawStroke(sctx, current.current);
+    if (current.current && !current.current.erasing) {
+      ctx.setTransform(z, 0, 0, z, ox, oy);
+      drawStrokePath(ctx, current.current.pts, current.current.color ?? color, current.current.size);
     }
-    // Selection / area chrome (never part of exports — see snapshot()).
-    sctx.setTransform(z, 0, 0, z, ox, oy);
-    sctx.globalCompositeOperation = "source-over";
+    // Area / selection chrome (never part of exports — see snapshot()).
+    ctx.setTransform(z, 0, 0, z, ox, oy);
     if (area.current) {
       const { a, b } = area.current;
-      sctx.strokeStyle = "#3b82f6";
-      sctx.lineWidth = 1.5 / z;
-      sctx.setLineDash([5 / z, 4 / z]);
-      sctx.strokeRect(Math.min(a.x, b.x), Math.min(a.y, b.y), Math.abs(b.x - a.x), Math.abs(b.y - a.y));
-      sctx.setLineDash([]);
+      ctx.strokeStyle = "#3b82f6";
+      ctx.lineWidth = 1.5 / z;
+      ctx.setLineDash([5 / z, 4 / z]);
+      ctx.strokeRect(Math.min(a.x, b.x), Math.min(a.y, b.y), Math.abs(b.x - a.x), Math.abs(b.y - a.y));
+      ctx.setLineDash([]);
     }
-    const sel = ops.current.find((o): o is ObjOp => (o.kind === "image" || o.kind === "text") && o.id === selRef.current);
+    const sel = list.find((o): o is ObjOp => isObj(o) && o.id === selRef.current);
     if (sel && sel.id !== editingRef.current) {
-      sctx.strokeStyle = "#3b82f6";
-      sctx.lineWidth = 2 / z;
-      sctx.setLineDash([6 / z, 4 / z]);
-      sctx.strokeRect(sel.x, sel.y, sel.w, sel.h);
-      sctx.setLineDash([]);
-      sctx.fillStyle = "#ffffff";
-      const hs = HANDLE / z;
-      for (const [p] of handlePoints(sel)) {
-        sctx.fillRect(p.x - hs / 2, p.y - hs / 2, hs, hs);
-        sctx.strokeRect(p.x - hs / 2, p.y - hs / 2, hs, hs);
+      const b = bounds(sel);
+      ctx.strokeStyle = "#3b82f6";
+      ctx.lineWidth = 2 / z;
+      ctx.setLineDash([6 / z, 4 / z]);
+      ctx.strokeRect(b.x, b.y, b.w, b.h);
+      ctx.setLineDash([]);
+      if (sel.kind !== "stroke") {
+        ctx.fillStyle = "#ffffff";
+        const hs = HANDLE / z;
+        for (const [p] of handlePoints(sel)) {
+          ctx.fillRect(p.x - hs / 2, p.y - hs / 2, hs, hs);
+          ctx.strokeRect(p.x - hs / 2, p.y - hs / 2, hs, hs);
+        }
       }
     }
-  }, []);
+  }, [color]);
 
-  function handlePoints(op: ObjOp): [Pt, string][] {
+  function handlePoints(op: TextOp | ImageOp): [Pt, string][] {
     const { x, y, w, h } = op;
     return [
       [{ x, y }, "nw"],
@@ -272,11 +321,7 @@ export function CanvasPad({
   }
 
   function selectedOp(): ObjOp | null {
-    return (
-      ops.current.find(
-        (o): o is ObjOp => (o.kind === "image" || o.kind === "text") && o.id === selRef.current
-      ) ?? null
-    );
+    return ops.current.find((o): o is ObjOp => isObj(o) && o.id === selRef.current) ?? null;
   }
 
   // Layer arrows move an object past the ones it visually overlaps; objects
@@ -305,12 +350,10 @@ export function CanvasPad({
     change(ops.current.filter((o) => o !== sel));
   }
 
-  // Composite the two layers onto white for export (erased areas become white).
-  // Selection and area chrome live on the ink layer — hidden while exporting.
+  // White backing + the single ordered canvas → the exported picture.
   function snapshot(): HTMLCanvasElement | null {
-    const top = strokeRef.current;
-    const bot = imageRef.current;
-    if (!top || !bot) return null;
+    const c = canvasRef.current;
+    if (!c) return null;
     const hadSel = selRef.current;
     selRef.current = null;
     const hadArea = area.current;
@@ -322,17 +365,15 @@ export function CanvasPad({
     const ctx = out.getContext("2d")!;
     ctx.fillStyle = "#ffffff";
     ctx.fillRect(0, 0, W, H);
-    ctx.drawImage(bot, 0, 0);
-    ctx.drawImage(top, 0, 0);
+    ctx.drawImage(c, 0, 0);
     selRef.current = hadSel;
     area.current = hadArea;
     render();
     return out;
   }
 
-  // Draft = full ordered op list: strokes serialize as data (erasable),
-  // image/text objects as live objects (images as PNGs with their rects),
-  // so selection, typing and layering all survive close/reopen.
+  // Draft = full ordered op list: strokes serialize as vector data (erasable +
+  // restackable), erases as their own ops, text/images as live objects.
   const draftTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   function imgDataURL(op: ImageOp | DraftOp): string {
     const c = document.createElement("canvas");
@@ -345,7 +386,8 @@ export function CanvasPad({
     if (!draftKey) return;
     const im: string[] = [];
     const s = ops.current.flatMap((o): unknown[] => {
-      if (o.kind === "stroke") return [{ k: "s", pts: o.pts, color: o.color, size: o.size, eraser: o.eraser }];
+      if (o.kind === "stroke") return [{ k: "s", pts: o.pts, color: o.color, size: o.size }];
+      if (o.kind === "erase") return [{ k: "e", pts: o.pts, size: o.size }];
       if (o.kind === "text") return [{ k: "t", x: o.x, y: o.y, w: o.w, h: o.h, text: o.text, color: o.color, size: o.size, font: o.font }];
       if (o.kind === "clear") return [{ k: "c" }];
       if (o.kind === "image" || o.kind === "draft") {
@@ -367,8 +409,7 @@ export function CanvasPad({
     }, 400);
   }
 
-  // Seed from the saved PNG (editing) or restore the draft with full history
-  // semantics: strokes/text/images are all live, reorderable objects again.
+  // Seed from the saved PNG (editing) or restore the draft into live objects.
   useEffect(() => {
     ops.current = [];
     hist.current = [];
@@ -391,7 +432,7 @@ export function CanvasPad({
         img.src = src;
       });
     if (initialUrl) {
-      // A saved item's picture stays on the image layer: not erasable, not an action.
+      // A saved item's picture is a flat base layer: not an action, not erasable.
       void load(initialUrl).then((img) => finish([{ kind: "seed", img }]));
       return;
     }
@@ -405,7 +446,7 @@ export function CanvasPad({
       void load(raw).then((img) => finish([{ kind: "draft", img }]));
       return;
     }
-    let parsed: { im: string[]; s: { k: string; r?: number; [key: string]: unknown }[] };
+    let parsed: { im: string[]; s: ({ k: string; r?: number } & Record<string, unknown>)[] };
     try {
       parsed = JSON.parse(raw);
     } catch {
@@ -415,12 +456,16 @@ export function CanvasPad({
     void Promise.all((parsed.im ?? []).map(load)).then((imgs) => {
       const loaded: Op[] = [];
       for (const o of parsed.s ?? []) {
-        if (o.k === "s")
-          loaded.push({ ...(o as unknown as Omit<Stroke, "kind">), kind: "stroke" });
-        else if (o.k === "t")
+        if (o.k === "s") {
+          if (o.eraser) loaded.push({ kind: "erase", pts: o.pts as Pt[], size: o.size as number });
+          else loaded.push({ kind: "stroke", id: nextId++, pts: o.pts as Pt[], color: o.color as string, size: o.size as number } as Stroke);
+        } else if (o.k === "e") {
+          loaded.push({ kind: "erase", pts: o.pts as Pt[], size: o.size as number });
+        } else if (o.k === "t") {
           loaded.push({ ...(o as unknown as Omit<TextOp, "id" | "kind">), kind: "text", id: nextId++ } as TextOp);
-        else if (o.k === "c") loaded.push({ kind: "clear" });
-        else if ((o.k === "i" || o.k === "d") && o.r !== undefined && imgs[o.r]) {
+        } else if (o.k === "c") {
+          loaded.push({ kind: "clear" });
+        } else if ((o.k === "i" || o.k === "d") && o.r !== undefined && imgs[o.r]) {
           loaded.push(
             o.k === "i"
               ? { kind: "image", id: nextId++, img: imgs[o.r], x: o.x as number, y: o.y as number, w: o.w as number, h: o.h as number }
@@ -528,7 +573,7 @@ export function CanvasPad({
   }
 
   function toWorld(clientX: number, clientY: number): Pt {
-    const c = strokeRef.current!;
+    const c = canvasRef.current!;
     const r = c.getBoundingClientRect();
     const { z, ox, oy } = view.current;
     return {
@@ -538,26 +583,28 @@ export function CanvasPad({
   }
 
   function toCanvas(clientX: number, clientY: number): Pt {
-    const c = strokeRef.current!;
+    const c = canvasRef.current!;
     const r = c.getBoundingClientRect();
     return { x: (clientX - r.left) * (W / r.width), y: (clientY - r.top) * (H / r.height) };
   }
 
-  // Topmost selectable object (image or text) at a world point.
+  // Topmost selectable object (stroke, image or text) at a world point.
   function objAt(pt: Pt): ObjOp | null {
     for (let i = ops.current.length - 1; i >= 0; i--) {
       const o = ops.current[i];
-      if ((o.kind === "image" || o.kind === "text") && pt.x >= o.x && pt.x <= o.x + o.w && pt.y >= o.y && pt.y <= o.y + o.h)
-        return o;
+      if (!isObj(o)) continue;
+      const b = bounds(o);
+      if (pt.x >= b.x && pt.x <= b.x + b.w && pt.y >= b.y && pt.y <= b.y + b.h) return o;
     }
     return null;
   }
 
   function down(e: ReactPointerEvent<HTMLCanvasElement>) {
-    const c = strokeRef.current;
+    const c = canvasRef.current;
     if (!c) return;
     c.setPointerCapture(e.pointerId);
     setMenu(null);
+    setPanel(null);
     if (e.button === 1) {
       panning.current = { x: e.clientX, y: e.clientY };
       return;
@@ -573,44 +620,52 @@ export function CanvasPad({
       area.current = { a: pt, b: pt };
       return;
     }
-    // 1) resize handles of the selected object
     const sel = selectedOp();
     if (sel) {
-      for (const [p, edge] of handlePoints(sel)) {
-        const hx = p.x * z + ox;
-        const hy = p.y * z + oy;
-        if (Math.abs(cv.x - hx) <= HANDLE && Math.abs(cv.y - hy) <= HANDLE) {
+      // Resize handles / move for text & images.
+      if (sel.kind !== "stroke") {
+        for (const [p, edge] of handlePoints(sel)) {
+          const hx = p.x * z + ox;
+          const hy = p.y * z + oy;
+          if (Math.abs(cv.x - hx) <= HANDLE && Math.abs(cv.y - hy) <= HANDLE) {
+            const copy = { ...sel };
+            ops.current = ops.current.map((o) => (o === sel ? copy : o));
+            setSelId(copy.id);
+            pushHistory();
+            drag.current = { mode: "resize", op: copy, edge, start: { ...copy }, origin: pt };
+            return;
+          }
+        }
+        if (pt.x >= sel.x && pt.x <= sel.x + sel.w && pt.y >= sel.y && pt.y <= sel.y + sel.h) {
           const copy = { ...sel };
           ops.current = ops.current.map((o) => (o === sel ? copy : o));
           setSelId(copy.id);
           pushHistory();
-          drag.current = { mode: "resize", op: copy, edge, start: { ...copy }, origin: pt };
+          drag.current = { mode: "move", op: copy, last: pt };
+          return;
+        }
+      } else {
+        // Strokes move as a whole (no resize handles).
+        const b = bounds(sel);
+        if (pt.x >= b.x && pt.x <= b.x + b.w && pt.y >= b.y && pt.y <= b.y + b.h) {
+          const copy: Stroke = { ...sel, pts: sel.pts.map((p) => ({ ...p })) };
+          ops.current = ops.current.map((o) => (o === sel ? copy : o));
+          setSelId(copy.id);
+          pushHistory();
+          drag.current = { mode: "move", op: copy, last: pt };
           return;
         }
       }
-      // 2) drag inside selection = move
-      if (pt.x >= sel.x && pt.x <= sel.x + sel.w && pt.y >= sel.y && pt.y <= sel.y + sel.h) {
-        const copy = { ...sel };
-        ops.current = ops.current.map((o) => (o === sel ? copy : o));
-        setSelId(copy.id);
-        pushHistory();
-        drag.current = { mode: "move", op: copy, last: pt };
-        return;
-      }
     }
     clickedOn.current = objAt(pt);
-    current.current = {
-      kind: "stroke",
-      pts: [pt],
-      color,
-      size: tool === "eraser" ? size * 2.5 : size,
-      eraser: tool === "eraser",
-    };
+    current.current = tool === "eraser"
+      ? { pts: [pt], size: eraserSize, erasing: true }
+      : { pts: [pt], color, size, erasing: false };
   }
 
   function move(e: ReactPointerEvent<HTMLCanvasElement>) {
     if (panning.current) {
-      const c = strokeRef.current!;
+      const c = canvasRef.current!;
       const r = c.getBoundingClientRect();
       const k = W / r.width;
       view.current.ox += (e.clientX - panning.current.x) * k;
@@ -631,8 +686,17 @@ export function CanvasPad({
       }
       if (d.mode === "move") {
         moved.current = true;
-        d.op.x += pt.x - d.last.x;
-        d.op.y += pt.y - d.last.y;
+        const dx = pt.x - d.last.x;
+        const dy = pt.y - d.last.y;
+        if (d.op.kind === "stroke") {
+          for (const p of d.op.pts) {
+            p.x += dx;
+            p.y += dy;
+          }
+        } else {
+          d.op.x += dx;
+          d.op.y += dy;
+        }
         d.last = pt;
       } else {
         moved.current = true;
@@ -698,7 +762,7 @@ export function CanvasPad({
       return;
     }
     if (current.current) {
-      const stroke = current.current;
+      const live = current.current;
       current.current = null;
       if (!moved.current && clickedOn.current) {
         // a still click on an object selects it instead of dotting it
@@ -707,7 +771,8 @@ export function CanvasPad({
         render();
       } else {
         setSelId(null); // any new ink deselects the object
-        commit(stroke);
+        if (live.erasing) commit({ kind: "erase", pts: live.pts, size: live.size });
+        else commit({ kind: "stroke", id: nextId++, pts: live.pts, color: live.color ?? color, size: live.size });
       }
       clickedOn.current = null;
     }
@@ -720,7 +785,7 @@ export function CanvasPad({
 
   // Wheel zoom toward the cursor; native listener so preventDefault works.
   useEffect(() => {
-    const c = strokeRef.current;
+    const c = canvasRef.current;
     if (!c) return;
     function onWheel(e: WheelEvent) {
       e.preventDefault();
@@ -813,62 +878,107 @@ export function CanvasPad({
 
   return (
     <div className="grid gap-2">
-      <div className="flex flex-wrap items-center gap-2">
-        <div className="flex items-center gap-1.5">
-          <button
-            type="button"
-            aria-label="Brush"
-            aria-pressed={tool === "brush"}
-            className={`${toolBtn(tool === "brush")} relative`}
-            onClick={() => {
-              setTool("brush");
-              colorRef.current?.click(); // left-click the pen = pick the color
-            }}
-          >
-            <PenLine className="mx-auto size-4" />
-            <span
-              className="absolute bottom-1 right-1 size-2 rounded-full border border-white/60"
-              style={{ background: color }}
-            />
-          </button>
-          <button
-            type="button"
-            aria-label="Eraser"
-            aria-pressed={tool === "eraser"}
-            className={toolBtn(tool === "eraser")}
-            onClick={() => setTool("eraser")}
-          >
-            <Eraser className="mx-auto size-4" />
-          </button>
-          <button
-            type="button"
-            aria-label="Text"
-            aria-pressed={tool === "text"}
-            className={toolBtn(tool === "text")}
-            onClick={() => setTool("text")}
-          >
-            <Type className="mx-auto size-4" />
-          </button>
-          <input
-            ref={colorRef}
-            type="color"
-            value={color}
-            onChange={(e) => setColor(e.target.value)}
-            className="sr-only"
-            tabIndex={-1}
-            aria-label="Brush color"
-          />
-        </div>
-        <input
-          type="range"
-          min={2}
-          max={24}
-          value={size}
-          onChange={(e) => setSize(Number(e.target.value))}
-          className="min-w-24 flex-1 accent-[var(--brand)]"
-          aria-label="Brush and text size"
-        />
-        <span className="w-6 text-center text-xs text-faint">{size}</span>
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-start">
+        {/* Tool rail on the left so its menus never cover the canvas. */}
+        <div className="flex shrink-0 flex-col gap-2">
+          <div className="flex gap-1.5">
+            <button
+              type="button"
+              aria-label="Brush"
+              aria-expanded={panel === "brush"}
+              aria-pressed={tool === "brush"}
+              className={`${toolBtn(tool === "brush")} relative`}
+              onClick={() => {
+                setTool("brush");
+                setPanel(panel === "brush" ? null : "brush");
+              }}
+            >
+              <PenLine className="mx-auto size-4" />
+              <span
+                className="absolute bottom-1 right-1 size-2 rounded-full border border-white/60"
+                style={{ background: color }}
+              />
+            </button>
+            <button
+              type="button"
+              aria-label="Eraser"
+              aria-expanded={panel === "eraser"}
+              aria-pressed={tool === "eraser"}
+              className={toolBtn(tool === "eraser")}
+              onClick={() => {
+                setTool("eraser");
+                setPanel(panel === "eraser" ? null : "eraser");
+              }}
+            >
+              <Eraser className="mx-auto size-4" />
+            </button>
+            <button
+              type="button"
+              aria-label="Text"
+              aria-pressed={tool === "text"}
+              className={toolBtn(tool === "text")}
+              onClick={() => {
+                setTool("text");
+                setPanel(null);
+              }}
+            >
+              <Type className="mx-auto size-4" />
+            </button>
+          </div>
+          {panel === "brush" && (
+            <div className="w-52 rounded-2xl border border-border bg-elevated p-3 text-xs shadow-xl">
+              <div className="mb-2 flex items-center justify-between">
+                <span className="font-medium text-foreground">Brush</span>
+                <button type="button" aria-label="Close brush panel" onClick={() => setPanel(null)}>
+                  <X className="size-3.5" />
+                </button>
+              </div>
+              <label className="flex items-center justify-between gap-2">
+                Color
+                <input
+                  type="color"
+                  value={color}
+                  onChange={(e) => setColor(e.target.value)}
+                  className="size-7 cursor-pointer rounded border border-border bg-transparent p-0.5"
+                  aria-label="Brush color"
+                />
+              </label>
+              <label className="mt-2 grid gap-1.5">
+                <span className="text-muted-foreground">Size ({size}px)</span>
+                <input
+                  type="range"
+                  min={2}
+                  max={24}
+                  value={size}
+                  onChange={(e) => setSize(Number(e.target.value))}
+                  className="h-5 accent-[var(--brand)]"
+                  aria-label="Brush size"
+                />
+              </label>
+            </div>
+          )}
+          {panel === "eraser" && (
+            <div className="w-52 rounded-2xl border border-border bg-elevated p-3 text-xs shadow-xl">
+              <div className="mb-2 flex items-center justify-between">
+                <span className="font-medium text-foreground">Eraser</span>
+                <button type="button" aria-label="Close eraser panel" onClick={() => setPanel(null)}>
+                  <X className="size-3.5" />
+                </button>
+              </div>
+              <label className="grid gap-1.5">
+                <span className="text-muted-foreground">Size ({eraserSize}px)</span>
+                <input
+                  type="range"
+                  min={4}
+                  max={60}
+                  value={eraserSize}
+                  onChange={(e) => setEraserSize(Number(e.target.value))}
+                  className="h-5 accent-[var(--brand)]"
+                  aria-label="Eraser size"
+                />
+              </label>
+            </div>
+          )}
         <div className="flex items-center gap-1">
           <button
             type="button"
@@ -902,14 +1012,12 @@ export function CanvasPad({
             </button>
           </div>
         )}
-        <span className="w-10 text-center text-xs text-faint">{zoomPct}%</span>
-      </div>
-      <div ref={wrapRef} className="relative aspect-[8/5] w-full select-none overflow-hidden rounded-xl border border-border bg-white">
-        {/* Bottom layer: image and text objects (eraser cannot reach these). */}
-        <canvas ref={imageRef} width={W} height={H} aria-hidden className="absolute inset-0 h-full w-full" />
-        {/* Top layer: brush/eraser strokes, transparent so objects show through. */}
+          <span className="w-10 text-center text-xs text-faint">{zoomPct}%</span>
+        </div>
+        <div className="min-w-0 flex-1">
+          <div ref={wrapRef} className="relative aspect-[8/5] w-full select-none overflow-hidden rounded-xl border border-border bg-white">
         <canvas
-          ref={strokeRef}
+          ref={canvasRef}
           width={W}
           height={H}
           onPointerDown={down}
@@ -918,7 +1026,9 @@ export function CanvasPad({
           onPointerCancel={up}
           onDoubleClick={dblClick}
           onContextMenu={onCtxMenu}
-          className={`absolute inset-0 h-full w-full touch-none ${tool === "text" ? "cursor-text" : "cursor-crosshair"}`}
+          className={`absolute inset-0 h-full w-full touch-none ${
+            tool === "text" ? "cursor-text" : "cursor-crosshair"
+          }`}
         />
         {editOp && k > 0 && (
           <div
@@ -1016,20 +1126,24 @@ export function CanvasPad({
             </div>
           </div>
         )}
-      </div>
-      {/* Clear lives under the canvas so it never shifts with the toolbar. */}
-      <div className="flex">
-        <Button type="button" variant="outline" size="sm" className="mx-auto" onClick={() => commit({ kind: "clear" })}>
-          <Trash2 />
-          Clear
-        </Button>
+          </div>
+          {/* Clear lives under the canvas so it never shifts with the toolbar. */}
+          <div className="flex">
+            <Button type="button" variant="outline" size="sm" className="mx-auto" onClick={() => commit({ kind: "clear" })}>
+              <Trash2 />
+              Clear
+            </Button>
+          </div>
+        </div>
       </div>
       <p className="text-xs text-faint">
-        Brush (left-click it to pick the color), eraser (ink only), Text: drag a box and type.
-        Click an object to move, resize (corner handles) or restack it; clicks outside deselect, and
-        the layer arrows only light up when the move changes something visually. Double-click text to
-        edit, right-click to change its color, size, font. Wheel zooms, middle-drag pans,
-        Ctrl+V pastes an image. Your work is kept even if you close the panel.
+        Click the pen or eraser for its own panel (color / size); click the same tool again to
+        close it. The eraser lifts ink only; strokes, text and images share the same layers — click
+        any drawable (stroke, box or image) to select, move or restack it. Corner handles resize
+        boxes/images; clicks outside deselect; the layer arrows light up only when the move changes
+        something visually. Double-click text to edit, right-click it to change color, size, font.
+        Wheel zooms, middle-drag pans, Ctrl+V pastes an image. Your work is kept even if you close
+        the panel.
       </p>
     </div>
   );
