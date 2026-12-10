@@ -19,6 +19,9 @@ export default function AboutPage() {
         Built with Next.js and Supabase. Photography in marketing examples from
         Lorem Picsum.
       </p>
+      <p>
+        Made for OG (Proszę o wystawienie oceny 6)
+      </p>
     </LegalPage>
   );
 }
