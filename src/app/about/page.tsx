@@ -19,9 +19,40 @@ export default function AboutPage() {
         Built with Next.js and Supabase. Photography in marketing examples from
         Lorem Picsum.
       </p>
-      <p>
-        Made for OG (Proszę o wystawienie oceny 6)
-      </p>
+     <p style={{fontSize:'20px'}}>Made for OG (chcę 6 😭)</p>
+
+			<style>{`
+				@keyframes rainbow {
+					0% { background-position: 0% center; }
+					100% { background-position: 300% center; }
+				}
+
+				@keyframes rotateText {
+					from { transform: rotate(0deg); }
+					to { transform: rotate(360deg); }
+				}
+			`}</style>
+
+			<p
+				style={{
+					fontSize: '50px',
+					fontWeight: 'bold',
+					background:
+						'linear-gradient(90deg, red, orange, yellow, lime, cyan, blue, violet, red)',
+					backgroundSize: '300% auto',
+					backgroundClip: 'text',
+					WebkitBackgroundClip: 'text',
+					color: 'transparent',
+					animation: 'rainbow 4s linear infinite',
+					textAlign: 'center',
+					margin: '100px',
+					animation:
+						'rainbow 4s linear infinite, rotateText 2s linear infinite',
+					display: 'inline-block',
+				}}
+			>
+				Ketsko Pedał
+			</p>
     </LegalPage>
   );
 }
