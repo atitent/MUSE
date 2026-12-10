@@ -143,7 +143,8 @@ export async function getSavedIds(userId: string) {
 
 export async function searchProfiles(q: string) {
   const supabase = await createClient();
-  const safe = q.replace(/[,()]/g, '');
+  const safe = q.trim().replace(/^@+/, "").replace(/[,()]/g, '');
+  if (!safe) return [];
   const { data } = await supabase
     .from('profiles')
     .select('id, username, display_name, avatar_url, bio')
