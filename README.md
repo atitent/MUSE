@@ -19,7 +19,10 @@ shadcn/ui, Framer Motion and Supabase (Auth + PostgreSQL + Storage + RLS).
 - Full Board CRUD: title, description, category, cover image, public/private,
   unique URL slugs, delete confirmation.
 - Item CRUD for 5 content types (image upload to Supabase Storage, link, note,
-  color palette with copy-hex, video with YouTube thumbnails).
+  color palette with copy-hex, video links *and* uploaded video files
+  — MP4/WebM/OGG up to 50 MB, played inline on the board).
+- Light & dark themes plus 5 selectable accent colors (Violet, Blue, Teal,
+  Amber, Rose) in Settings → Appearance.
 - Masonry moodboard view with full-screen image preview, edit/delete,
   copy-to-board, share, "save to another board".
 - Explore page for public boards (search + category filters, creator shown).
@@ -38,9 +41,10 @@ shadcn/ui, Framer Motion and Supabase (Auth + PostgreSQL + Storage + RLS).
 1. Create a project at [supabase.com](https://supabase.com).
 2. Open **SQL Editor** and run the whole content of
    [`supabase/migrations/0001_init.sql`](supabase/migrations/0001_init.sql)
+   and then [`0002_videos.sql`](supabase/migrations/0002_videos.sql)
    (or `supabase db push` with the CLI linked to your project).
-   This creates the tables, indexes, triggers, RLS policies, and the two
-   storage buckets (`board-images`, `avatars`) with a 5 MB / image-types limit.
+   This creates the tables, indexes, triggers, RLS policies, and the three
+   storage buckets (`board-images`, `avatars`, `videos`).
 3. **Authentication → URL Configuration**:
    - Site URL: your deployed app URL (e.g. `https://muse.vercel.app`)
    - Redirect URLs: add `https://<your-domain>/auth/confirm` (and
@@ -130,3 +134,7 @@ supabase/migrations/     Full schema + RLS + storage SQL
 - About/Privacy/Terms pages are placeholder text.
 - Email-based signup confirmation depends on your Supabase mail delivery
   (built-in sender is rate-limited; configure SMTP for production).
+- Theme and accent are stored in cookies — they apply per browser/device,
+  not synced to the account.
+- Uploaded videos play as-is (MP4/WebM/OGG); no transcoding or streaming
+  (HLS) pipeline.

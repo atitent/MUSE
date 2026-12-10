@@ -17,7 +17,7 @@ import {
   X,
 } from "lucide-react";
 import { createItem, updateItem } from "@/app/actions/items";
-import { loadImageDims, uploadImage } from "@/lib/upload";
+import { loadImageDims, uploadImage, uploadVideo } from "@/lib/upload";
 import { isHexColor, youtubeId } from "@/lib/utils";
 import type { Item, ItemType } from "@/lib/types";
 import { Button } from "@/components/ui/button";
@@ -86,6 +86,32 @@ export function AddInspirationDialog({
   // note
   const [content, setContent] = useState(item?.content ?? "");
 
+  // video file upload
+  const videoFileRef = useRef<HTMLInputElement>(null);
+  const videoIsFile = Boolean(item?.metadata?.is_file);
+  const [videoMode, setVideoMode] = useState<"link" | "file">(
+    videoIsFile ? "file" : "link"
+  );
+  const [videoUrl, setVideoUrl] = useState<string | null>(
+    videoIsFile ? item?.external_url ?? null : null
+  );
+  const [videoName, setVideoName] = useState("");
+  const [videoUploading, setVideoUploading] = useState(false);
+
+  async function pickVideo(file: File) {
+    setVideoUploading(true);
+    setVideoName(file.name);
+    try {
+      setVideoUrl(await uploadVideo(file, userId));
+      toast.success("Video uploaded.");
+    } catch (e) {
+      setVideoName("");
+      toast.error(e instanceof Error ? e.message : "Upload failed.");
+    } finally {
+      setVideoUploading(false);
+    }
+  }
+
   // palette
   const [colors, setColors] = useState<string[]>(
     item?.colors?.length ? item.colors : ["#0b0b0d", "#c5a3ff"]
@@ -125,7 +151,13 @@ export function AddInspirationDialog({
         input = { ...base, type, content };
       else if (type === "palette")
         input = { ...base, type, colors: colors.map((c) => c.toLowerCase()) };
-      else input = { ...base, type, external_url: url.trim() };
+      else if (type === "video" && videoMode === "file") {
+        if (!videoUrl) {
+          toast.error("Upload a video file first.");
+          return;
+        }
+        input = { ...base, type, external_url: videoUrl, metadata: { is_file: true } };
+      } else input = { ...base, type, external_url: url.trim() };
 
       const res = item
         ? await updateItem(item.id, input)
@@ -153,6 +185,9 @@ export function AddInspirationDialog({
     setThumb("");
     setContent("");
     setColors(["#0b0b0d", "#c5a3ff"]);
+    setVideoMode("link");
+    setVideoUrl(null);
+    setVideoName("");
   }
 
   const ytPreview = youtubeId(url);
@@ -246,7 +281,26 @@ export function AddInspirationDialog({
             </div>
           )}
 
-          {(type === "link" || type === "video") && (
+          {type === "video" && (
+            <div className="flex gap-1.5 rounded-xl bg-elevated/60 p-1 sm:w-fit">
+              {(["link", "file"] as const).map((m) => (
+                <button
+                  key={m}
+                  type="button"
+                  onClick={() => setVideoMode(m)}
+                  className={`flex-1 rounded-lg px-3 py-1.5 text-sm font-medium transition-colors ${
+                    videoMode === m
+                      ? "bg-primary text-primary-foreground"
+                      : "text-muted-foreground hover:text-foreground"
+                  }`}
+                >
+                  {m === "link" ? "Video link" : "Upload file"}
+                </button>
+              ))}
+            </div>
+          )}
+
+          {(type === "link" || (type === "video" && videoMode === "link")) && (
             <>
               <div className="grid gap-2">
                 <Label htmlFor="insp-url">{type === "video" ? "Video URL" : "URL"}</Label>
@@ -281,6 +335,51 @@ export function AddInspirationDialog({
                 </div>
               )}
             </>
+          )}
+
+          {type === "video" && videoMode === "file" && (
+            <div className="grid gap-2">
+              <Label>Video file</Label>
+              <input
+                ref={videoFileRef}
+                type="file"
+                accept="video/mp4,video/webm,video/ogg"
+                className="hidden"
+                onChange={(e) => {
+                  const f = e.target.files?.[0];
+                  if (f) void pickVideo(f);
+                  e.target.value = "";
+                }}
+              />
+              <Button
+                type="button"
+                variant="outline"
+                disabled={videoUploading}
+                onClick={() => videoFileRef.current?.click()}
+              >
+                {videoUploading ? (
+                  <LoaderCircle className="animate-spin" />
+                ) : (
+                  <Video />
+                )}
+                {videoUploading
+                  ? "Uploading…"
+                  : videoUrl
+                    ? "Replace video"
+                    : "Choose video"}
+              </Button>
+              <p className="text-xs text-faint">
+                {videoName || "MP4, WebM or OGG · max 50 MB"}
+              </p>
+              {videoUrl && !videoUploading && (
+                <video
+                  src={videoUrl}
+                  controls
+                  playsInline
+                  className="aspect-video w-full rounded-xl border border-border bg-black"
+                />
+              )}
+            </div>
           )}
 
           {type === "note" && (

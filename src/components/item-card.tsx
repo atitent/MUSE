@@ -227,6 +227,29 @@ export function ItemCard({
               ))}
             </div>
           </div>
+        ) : item.type === "video" && item.metadata?.is_file ? (
+          <button
+            onClick={() => setPreview(true)}
+            className="block w-full overflow-hidden rounded-xl border border-border bg-card text-left"
+          >
+            <div className="relative aspect-video">
+              <video
+                src={item.external_url ?? undefined}
+                muted
+                playsInline
+                preload="metadata"
+                className="h-full w-full object-cover"
+              />
+              <span className="absolute inset-0 grid place-items-center bg-black/30 opacity-0 transition-opacity group-hover:opacity-100">
+                <span className="grid size-12 place-items-center rounded-full bg-brand text-primary-foreground">
+                  <Play className="size-5 translate-x-px" />
+                </span>
+              </span>
+            </div>
+            {item.title && (
+              <p className="truncate px-3 py-2.5 text-sm font-medium">{item.title}</p>
+            )}
+          </button>
         ) : item.type === "video" ? (
           <a
             href={item.external_url ?? "#"}

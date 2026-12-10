@@ -3,10 +3,12 @@
 import { useRef, useState, useActionState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
-import { LoaderCircle, UserRound } from "lucide-react";
+import { LoaderCircle, Moon, Sun, UserRound } from "lucide-react";
 import { changePassword } from "@/app/actions/auth";
 import { updateProfile } from "@/app/actions/profile";
+import { setAppearance } from "@/app/actions/theme";
 import { uploadImage } from "@/lib/upload";
+import { ACCENTS, type AccentKey, type ThemeMode } from "@/lib/theme";
 import type { Profile } from "@/lib/types";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -175,5 +177,86 @@ export function SettingsForms({ profile }: { profile: Profile }) {
         </form>
       </section>
     </div>
+  );
+}
+
+export function AppearanceSection({
+  theme: initialTheme,
+  accent: initialAccent,
+}: {
+  theme: ThemeMode;
+  accent: AccentKey;
+}) {
+  const router = useRouter();
+  const [theme, setTheme] = useState<ThemeMode>(initialTheme);
+  const [accent, setAccent] = useState<AccentKey>(initialAccent);
+  const [pending, startTransition] = useTransition();
+
+  function apply(next: { theme?: ThemeMode; accent?: AccentKey }) {
+    const t = next.theme ?? theme;
+    const a = next.accent ?? accent;
+    setTheme(t);
+    setAccent(a);
+    startTransition(async () => {
+      await setAppearance({ theme: t, accent: a });
+      router.refresh();
+    });
+  }
+
+  return (
+    <section className="rounded-2xl border border-border bg-card p-6">
+      <h2 className="text-lg font-medium">Appearance</h2>
+      <div className="mt-5 grid gap-6">
+        <div className="grid gap-2">
+          <span className="text-sm text-muted-foreground">Theme</span>
+          <div className="flex gap-1.5 rounded-xl bg-elevated/60 p-1.5 sm:w-fit">
+            {(["dark", "light"] as const).map((t) => (
+              <button
+                key={t}
+                type="button"
+                disabled={pending}
+                onClick={() => apply({ theme: t })}
+                className={`flex flex-1 items-center justify-center gap-2 rounded-lg px-3 py-2 text-sm font-medium capitalize transition-colors ${
+                  theme === t
+                    ? "bg-primary text-primary-foreground"
+                    : "text-muted-foreground hover:text-foreground"
+                }`}
+              >
+                {t === "dark" ? <Moon /> : <Sun />}
+                {t}
+              </button>
+            ))}
+          </div>
+        </div>
+        <div className="grid gap-2">
+          <span className="text-sm text-muted-foreground">Accent color</span>
+          <div className="flex flex-wrap gap-2">
+            {ACCENTS.map((a) => {
+              const active = accent === a.key;
+              return (
+                <button
+                  key={a.key}
+                  type="button"
+                  disabled={pending}
+                  aria-label={a.label}
+                  aria-pressed={active}
+                  title={a.label}
+                  onClick={() => apply({ accent: a.key })}
+                  className={`size-9 rounded-full border border-white/15 transition-transform hover:scale-110 ${
+                    active
+                      ? "ring-2 ring-foreground/70 ring-offset-2 ring-offset-card"
+                      : ""
+                  }`}
+                  style={{
+                    background:
+                      theme === "dark" ? a.dark : a.light,
+                  }}
+                />
+              );
+            })}
+          </div>
+        </div>
+      </div>
+    </section>
   );
 }

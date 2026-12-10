@@ -76,6 +76,17 @@ export function ItemDialog({
             </Button>
             <ItemCaption item={item} onCopy={copy} />
           </div>
+        ) : item.type === "video" && item.metadata?.is_file ? (
+          <div className="grid gap-3 py-2">
+            <video
+              src={item.external_url ?? undefined}
+              controls
+              playsInline
+              autoPlay
+              className="max-h-[78dvh] w-full rounded-xl border border-border bg-black"
+            />
+            <ItemCaption item={item} onCopy={copy} />
+          </div>
         ) : item.type === "video" && youtubeId(item.external_url ?? "") ? (
           <div className="grid gap-3 py-2">
             <div className="aspect-video overflow-hidden rounded-xl border border-border">

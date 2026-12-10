@@ -1,13 +1,19 @@
 import type { Metadata } from "next";
 import { redirect } from "next/navigation";
+import { cookies } from "next/headers";
 import { Globe, LogOut } from "lucide-react";
 import { signOut } from "@/app/actions/auth";
 import { createClient } from "@/lib/supabase/server";
 import { getCurrentUser } from "@/lib/queries";
+import {
+  ACCENT_COOKIE,
+  readAppearance,
+  THEME_COOKIE,
+} from "@/lib/theme";
 import type { Board } from "@/lib/types";
 import { Button } from "@/components/ui/button";
 import { PageTransition } from "@/components/page-transition";
-import { SettingsForms } from "@/components/settings-forms";
+import { AppearanceSection, SettingsForms } from "@/components/settings-forms";
 import { BoardCard } from "@/components/board-card";
 import type { BoardWithMeta } from "@/lib/queries";
 
@@ -16,6 +22,12 @@ export const metadata: Metadata = { title: "Settings" };
 export default async function SettingsPage() {
   const ctx = await getCurrentUser();
   if (!ctx?.user || !ctx.profile) redirect("/login");
+
+  const store = await cookies();
+  const appearance = readAppearance(
+    store.get(THEME_COOKIE)?.value,
+    store.get(ACCENT_COOKIE)?.value
+  );
 
   const supabase = await createClient();
   const { data } = await supabase
@@ -41,6 +53,13 @@ export default async function SettingsPage() {
 
         <div className="mt-8">
           <SettingsForms profile={ctx.profile} />
+        </div>
+
+        <div className="mt-8">
+          <AppearanceSection
+            theme={appearance.theme}
+            accent={appearance.accent}
+          />
         </div>
 
         <section className="mt-10">

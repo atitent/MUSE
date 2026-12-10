@@ -1,6 +1,13 @@
 import type { Metadata } from "next";
+import { cookies } from "next/headers";
 import { Geist, Geist_Mono } from "next/font/google";
 import { Toaster } from "@/components/ui/sonner";
+import {
+  ACCENT_COOKIE,
+  appearanceClasses,
+  readAppearance,
+  THEME_COOKIE,
+} from "@/lib/theme";
 import "./globals.css";
 
 const geistSans = Geist({
@@ -22,15 +29,20 @@ export const metadata: Metadata = {
     "MUSE is a personal visual inspiration platform. Collect images, links, notes and palettes into beautiful boards.",
 };
 
-export default function RootLayout({ children }: LayoutProps<"/">) {
+export default async function RootLayout({ children }: LayoutProps<"/">) {
+  const store = await cookies();
+  const { theme, accent } = readAppearance(
+    store.get(THEME_COOKIE)?.value,
+    store.get(ACCENT_COOKIE)?.value
+  );
   return (
     <html
       lang="en"
-      className={`${geistSans.variable} ${geistMono.variable} h-full dark antialiased`}
+      className={`${geistSans.variable} ${geistMono.variable} h-full antialiased ${appearanceClasses(theme, accent)}`}
     >
       <body className="min-h-full flex flex-col bg-background text-foreground">
         {children}
-        <Toaster position="bottom-right" theme="dark" />
+        <Toaster position="bottom-right" theme={theme} />
       </body>
     </html>
   );
