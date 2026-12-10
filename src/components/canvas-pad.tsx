@@ -56,7 +56,8 @@ function drawStroke(ctx: CanvasRenderingContext2D, op: Stroke) {
   ctx.globalCompositeOperation = "source-over";
 }
 
-// Word-wrapped text clipped to its box (the editor textarea mirrors this).
+// Word-wrapped text, centered both axes inside its box (clipped; the editor
+// textarea mirrors this centering).
 function drawText(ctx: CanvasRenderingContext2D, op: TextOp) {
   if (!op.text) return;
   const fs = Math.round(op.size * 4);
@@ -66,27 +67,36 @@ function drawText(ctx: CanvasRenderingContext2D, op: TextOp) {
   ctx.clip();
   ctx.font = `${fs}px ${op.font ?? '"Geist", system-ui, sans-serif'}`;
   ctx.fillStyle = op.color;
-  ctx.textAlign = "left";
+  ctx.textAlign = "center";
   ctx.textBaseline = "middle";
   const lh = fs * 1.25;
-  let ly = op.y + lh / 2 + 2;
-  for (const line of op.text.split("\n")) {
+  const lines: string[] = [];
+  for (const raw of op.text.split("\n")) {
     let cur = "";
-    for (const word of line.split(/\s+/).filter(Boolean)) {
+    for (const word of raw.split(/\s+/).filter(Boolean)) {
       const test = cur ? `${cur} ${word}` : word;
       if (cur && ctx.measureText(test).width > op.w - 8) {
-        ctx.fillText(cur, op.x + 4, ly);
+        lines.push(cur);
         cur = word;
-        ly += lh;
       } else cur = test;
     }
-    ctx.fillText(cur, op.x + 4, ly);
+    lines.push(cur);
+  }
+  const cx = op.x + op.w / 2;
+  let ly = op.y + (op.h - lines.length * lh) / 2 + lh / 2;
+  for (const line of lines) {
+    ctx.fillText(line, cx, ly);
     ly += lh;
   }
   ctx.restore();
 }
 
 let nextId = 1;
+
+const isObj = (o: Op): o is ObjOp => o.kind === "image" || o.kind === "text";
+function overlaps(a: ObjOp, b: ObjOp) {
+  return a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+}
 
 const FAMS = [
   { label: "Sans", font: '"Geist", system-ui, sans-serif' },
@@ -112,6 +122,7 @@ export function CanvasPad({
 }) {
   const wrapRef = useRef<HTMLDivElement>(null);
   const taRef = useRef<HTMLTextAreaElement>(null);
+  const colorRef = useRef<HTMLInputElement>(null);
   const strokeRef = useRef<HTMLCanvasElement>(null); // top, transparent (ink)
   const imageRef = useRef<HTMLCanvasElement>(null); // bottom (image + text objects)
   const ops = useRef<Op[]>([]);
@@ -207,10 +218,10 @@ export function CanvasPad({
   function handlePoints(op: ObjOp): [Pt, string][] {
     const { x, y, w, h } = op;
     return [
-      [{ x: x + w / 2, y }, "n"],
-      [{ x: x + w, y: y + h / 2 }, "e"],
-      [{ x: x + w / 2, y: y + h }, "s"],
-      [{ x, y: y + h / 2 }, "w"],
+      [{ x, y }, "nw"],
+      [{ x: x + w, y }, "ne"],
+      [{ x: x + w, y: y + h }, "se"],
+      [{ x, y: y + h }, "sw"],
     ];
   }
 
@@ -268,15 +279,21 @@ export function CanvasPad({
     );
   }
 
+  // Layer arrows move an object past the ones it visually overlaps; objects
+  // that don't overlap anything share a layer, so one press = one visual step.
   function zmove(dir: 1 | -1) {
     const sel = selectedOp();
     if (!sel) return;
-    const idxs = ops.current.flatMap((o, i) => (o.kind === "image" || o.kind === "text" ? [i] : []));
-    const me = idxs.indexOf(ops.current.indexOf(sel));
-    const swap = idxs[me + dir];
-    if (me === -1 || swap === undefined) return;
-    const next = ops.current.slice();
-    [next[me > -1 ? ops.current.indexOf(sel) : -1], next[swap]] = [next[swap], next[ops.current.indexOf(sel)]];
+    const objs = ops.current.filter(isObj);
+    const over = objs.filter((o) => o !== sel && overlaps(sel, o));
+    if (!over.length) return;
+    const myZ = objs.indexOf(sel);
+    const anchor = dir === 1 ? over[over.length - 1] : over[0];
+    const anchorZ = objs.indexOf(anchor);
+    if ((dir === 1 && myZ > anchorZ) || (dir === -1 && myZ < anchorZ)) return;
+    const next = ops.current.filter((o) => o !== sel);
+    const at = next.indexOf(anchor);
+    next.splice(dir === 1 ? at + 1 : at, 0, sel);
     change(next);
   }
 
@@ -430,6 +447,15 @@ export function CanvasPad({
   useEffect(() => {
     if (editing !== null) taRef.current?.focus();
   }, [editing]);
+
+  // Auto-grow the editor so the flex wrapper can keep it vertically centered,
+  // matching how committed text renders (centered both axes).
+  useEffect(() => {
+    const ta = taRef.current;
+    if (!ta || editing === null) return;
+    ta.style.height = "auto";
+    ta.style.height = `${ta.scrollHeight}px`;
+  }, [editText, editing]);
 
   useImperativeHandle(
     ref,
@@ -613,15 +639,23 @@ export function CanvasPad({
         const dx = pt.x - d.origin.x;
         const dy = pt.y - d.origin.y;
         const s = d.start;
-        if (d.edge === "e") d.op.w = Math.max(24, s.w + dx);
-        else if (d.edge === "w") {
-          d.op.w = Math.max(24, s.w - dx);
-          d.op.x = s.x + s.w - d.op.w;
-        } else if (d.edge === "s") d.op.h = Math.max(24, s.h + dy);
-        else {
-          d.op.h = Math.max(24, s.h - dy);
-          d.op.y = s.y + s.h - d.op.h;
+        let { x, y } = s;
+        let w = s.w;
+        let h = s.h;
+        if (d.edge.includes("e")) w = Math.max(24, s.w + dx);
+        if (d.edge.includes("w")) {
+          w = Math.max(24, s.w - dx);
+          x = s.x + s.w - w;
         }
+        if (d.edge.includes("s")) h = Math.max(24, s.h + dy);
+        if (d.edge.includes("n")) {
+          h = Math.max(24, s.h - dy);
+          y = s.y + s.h - h;
+        }
+        d.op.x = x;
+        d.op.y = y;
+        d.op.w = w;
+        d.op.h = h;
       }
       render();
       return;
@@ -672,6 +706,7 @@ export function CanvasPad({
         else setSelId(clickedOn.current.id);
         render();
       } else {
+        setSelId(null); // any new ink deselects the object
         commit(stroke);
       }
       clickedOn.current = null;
@@ -758,8 +793,17 @@ export function CanvasPad({
   const canUndo = hist.current.length > 0;
   const canRedo = fut.current.length > 0;
   const selOp = selectedOp();
-  const objIdxs = ops.current.flatMap((o, i) => (o.kind === "image" || o.kind === "text" ? [i] : []));
-  const selIdx = selOp ? objIdxs.indexOf(ops.current.indexOf(selOp)) : -1;
+  let canUp = false;
+  let canDown = false;
+  if (selOp) {
+    const objs = ops.current.filter(isObj);
+    const over = objs.filter((o) => o !== selOp && overlaps(selOp, o));
+    if (over.length) {
+      const myZ = objs.indexOf(selOp);
+      canUp = objs.indexOf(over[over.length - 1]) > myZ;
+      canDown = objs.indexOf(over[0]) < myZ;
+    }
+  }
   const editOp = editing !== null ? ops.current.find((o): o is TextOp => o.kind === "text" && o.id === editing) : undefined;
   const menuOp = menu ? ops.current.find((o): o is TextOp => o.kind === "text" && o.id === menu.id) : undefined;
 
@@ -775,10 +819,17 @@ export function CanvasPad({
             type="button"
             aria-label="Brush"
             aria-pressed={tool === "brush"}
-            className={toolBtn(tool === "brush")}
-            onClick={() => setTool("brush")}
+            className={`${toolBtn(tool === "brush")} relative`}
+            onClick={() => {
+              setTool("brush");
+              colorRef.current?.click(); // left-click the pen = pick the color
+            }}
           >
             <PenLine className="mx-auto size-4" />
+            <span
+              className="absolute bottom-1 right-1 size-2 rounded-full border border-white/60"
+              style={{ background: color }}
+            />
           </button>
           <button
             type="button"
@@ -799,15 +850,13 @@ export function CanvasPad({
             <Type className="mx-auto size-4" />
           </button>
           <input
+            ref={colorRef}
             type="color"
             value={color}
-            onChange={(e) => {
-              setColor(e.target.value);
-              if (tool === "eraser") setTool("brush");
-            }}
-            className="size-9 shrink-0 cursor-pointer rounded-lg border border-border bg-transparent p-0.5"
+            onChange={(e) => setColor(e.target.value)}
+            className="sr-only"
+            tabIndex={-1}
             aria-label="Brush color"
-            disabled={tool === "eraser"}
           />
         </div>
         <input
@@ -840,12 +889,12 @@ export function CanvasPad({
             <Redo2 className="mx-auto size-4" />
           </button>
         </div>
-        {selIdx > -1 && (
+        {selOp && (
           <div className="flex items-center gap-1">
-            <button type="button" aria-label="Move layer up" className={toolBtn(false)} onClick={() => zmove(1)}>
+            <button type="button" aria-label="Move layer up" className={arrowBtn(canUp)} disabled={!canUp} onClick={() => zmove(1)}>
               <ArrowUpToLine className="mx-auto size-4" />
             </button>
-            <button type="button" aria-label="Move layer down" className={toolBtn(false)} onClick={() => zmove(-1)}>
+            <button type="button" aria-label="Move layer down" className={arrowBtn(canDown)} disabled={!canDown} onClick={() => zmove(-1)}>
               <ArrowDownToLine className="mx-auto size-4" />
             </button>
             <button type="button" aria-label="Delete selected" className={toolBtn(false)} onClick={deleteSel}>
@@ -854,10 +903,6 @@ export function CanvasPad({
           </div>
         )}
         <span className="w-10 text-center text-xs text-faint">{zoomPct}%</span>
-        <Button type="button" variant="outline" size="sm" onClick={() => commit({ kind: "clear" })}>
-          <Trash2 />
-          Clear
-        </Button>
       </div>
       <div ref={wrapRef} className="relative aspect-[8/5] w-full select-none overflow-hidden rounded-xl border border-border bg-white">
         {/* Bottom layer: image and text objects (eraser cannot reach these). */}
@@ -876,37 +921,47 @@ export function CanvasPad({
           className={`absolute inset-0 h-full w-full touch-none ${tool === "text" ? "cursor-text" : "cursor-crosshair"}`}
         />
         {editOp && k > 0 && (
-          <textarea
-            ref={taRef}
-            value={editText}
-            onChange={(e) => setEditText(e.target.value)}
-            onBlur={finishEdit}
-            onKeyDown={(e) => {
-              if (e.key === "Escape") {
-                e.preventDefault();
-                finishEdit();
-              }
-            }}
-            spellCheck={false}
+          <div
             style={{
               position: "absolute",
               left: (editOp.x * z + ox) * k / z,
               top: (editOp.y * z + oy) * k / z,
               width: editOp.w * k,
               height: editOp.h * k,
-              fontSize: editOp.size * 4 * k,
-              lineHeight: 1.25,
-              color: editOp.color,
-              background: "transparent",
-              border: "none",
-              outline: "none",
-              resize: "none",
-              overflow: "hidden",
-              padding: "2px",
-              fontFamily: editOp.font ?? '"Geist", system-ui, sans-serif',
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "center",
             }}
-            aria-label="Text content"
-          />
+          >
+            <textarea
+              ref={taRef}
+              value={editText}
+              onChange={(e) => setEditText(e.target.value)}
+              onBlur={finishEdit}
+              onKeyDown={(e) => {
+                if (e.key === "Escape") {
+                  e.preventDefault();
+                  finishEdit();
+                }
+              }}
+              spellCheck={false}
+              style={{
+                width: "100%",
+                fontSize: editOp.size * 4 * k,
+                lineHeight: 1.25,
+                textAlign: "center",
+                color: editOp.color,
+                background: "transparent",
+                border: "none",
+                outline: "none",
+                resize: "none",
+                overflow: "hidden",
+                padding: 0,
+                fontFamily: editOp.font ?? '"Geist", system-ui, sans-serif',
+              }}
+              aria-label="Text content"
+            />
+          </div>
         )}
         {menu && menuOp && (
           <div
@@ -962,10 +1017,18 @@ export function CanvasPad({
           </div>
         )}
       </div>
+      {/* Clear lives under the canvas so it never shifts with the toolbar. */}
+      <div className="flex">
+        <Button type="button" variant="outline" size="sm" className="mx-auto" onClick={() => commit({ kind: "clear" })}>
+          <Trash2 />
+          Clear
+        </Button>
+      </div>
       <p className="text-xs text-faint">
-        Brush, eraser (ink only), Text: drag a box and type. Click an object to move, resize
-        (drag its handles) or restack it; double-click text to edit, right-click to change its
-        color, size, font. Wheel zooms, middle-drag pans,
+        Brush (left-click it to pick the color), eraser (ink only), Text: drag a box and type.
+        Click an object to move, resize (corner handles) or restack it; clicks outside deselect, and
+        the layer arrows only light up when the move changes something visually. Double-click text to
+        edit, right-click to change its color, size, font. Wheel zooms, middle-drag pans,
         Ctrl+V pastes an image. Your work is kept even if you close the panel.
       </p>
     </div>
